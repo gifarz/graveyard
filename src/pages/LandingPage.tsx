@@ -1,48 +1,26 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import Lenis from 'lenis';
 import {
+  ArrowDown,
   ArrowRight,
   CaretDown,
-  ChartLineUp,
-  Coins,
   Database,
   Lightning,
   ShieldWarning,
-  Skull,
-  Swap,
 } from '@phosphor-icons/react';
+import { FixedTelemetryHud } from '../components/FixedTelemetryHud';
+import { HeroDepthCanvas } from '../components/HeroDepthCanvas';
+import { LiveTickerStrip } from '../components/LiveTickerStrip';
 import { MagneticButton } from '../components/MagneticButton';
+import { PreloaderSweep } from '../components/PreloaderSweep';
 import { RevealSection } from '../components/RevealSection';
-import { ScanlineCanvas } from '../components/ScanlineCanvas';
+import { ScrollCardStage } from '../components/ScrollCardStage';
+import { SlatTransitionBand } from '../components/SlatTransitionBand';
 import { TaglineReveal } from '../components/TaglineReveal';
 
-const BENEFITS = [
-  {
-    icon: Skull,
-    title: 'Include every dead pool',
-    detail:
-      'Most backtesters only scan tokens that survived. Graveyard preserves drained and collapsed Solana pools so your win rate reflects reality.',
-  },
-  {
-    icon: ChartLineUp,
-    title: 'Quantify your survivorship delta',
-    detail:
-      'Compare naive survivor returns side by side against full cohort outcomes across take profit, stop loss, and liquidity rug floors.',
-  },
-  {
-    icon: Coins,
-    title: 'Simulate concentrated LP math',
-    detail:
-      'Model Meteora, Raydium, and Orca positions candle by candle using real CoinGecko OHLCV and volume to measure fees against impermanent loss.',
-  },
-  {
-    icon: Swap,
-    title: 'Execute or share as a Blink',
-    detail:
-      'Connect Phantom or Solflare to swap surviving tokens directly through Jupiter, or copy a Solana Blink link to share setups on X.',
-  },
-];
+gsap.registerPlugin(ScrollTrigger);
 
 const STEPS = [
   {
@@ -91,17 +69,22 @@ const FAQS = [
 
 export function LandingPage() {
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const heroTriggerRef = useRef<HTMLDivElement | null>(null);
+  const heroFrameRef = useRef<HTMLDivElement | null>(null);
+  const stepsRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reduced) return;
 
-    // Lenis smooth scroll synced to GSAP ticker (motionsites.ai choreography)
+    // Lenis smooth scroll wired directly to GSAP ticker & ScrollTrigger (motionsites.ai architecture)
     const lenis = new Lenis({
-      duration: 1.15,
+      duration: 1.2,
       smoothWheel: true,
       easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
     });
+
+    lenis.on('scroll', ScrollTrigger.update);
 
     const tick = (time: number) => {
       lenis.raf(time * 1000);
@@ -110,16 +93,85 @@ export function LandingPage() {
     gsap.ticker.add(tick);
     gsap.ticker.lagSmoothing(0);
 
-    // Hero entrance stagger
     const ctx = gsap.context(() => {
-      gsap.from('.hero-stagger', {
-        y: 28,
+      // Staggered editorial hero entrance
+      gsap.from('.hero-word', {
+        yPercent: 110,
         opacity: 0,
-        duration: 0.9,
-        stagger: 0.1,
+        duration: 1.05,
+        stagger: 0.08,
+        delay: 0.25,
         ease: 'power3.out',
         clearProps: 'transform,opacity',
       });
+
+      gsap.from('.hero-fade', {
+        y: 26,
+        opacity: 0,
+        duration: 0.95,
+        stagger: 0.1,
+        delay: 0.45,
+        ease: 'power3.out',
+        clearProps: 'transform,opacity',
+      });
+
+      gsap.from('.hero-orbit-cta', {
+        scale: 0,
+        rotate: -24,
+        opacity: 0,
+        duration: 1.0,
+        delay: 0.65,
+        ease: 'power3.out',
+        clearProps: 'transform,opacity',
+      });
+
+      // Sticky Hero Viewport Compression on desktop (motionsites.ai Section 1 choreography)
+      if (heroTriggerRef.current && heroFrameRef.current && window.innerWidth >= 1024) {
+        const heroTl = gsap.timeline({
+          scrollTrigger: {
+            trigger: heroTriggerRef.current,
+            start: 'top top',
+            end: 'bottom bottom',
+            scrub: 0.6,
+          },
+        });
+
+        heroTl
+          .to(
+            '.hero-copy-block',
+            {
+              yPercent: -24,
+              opacity: 0.25,
+              ease: 'none',
+            },
+            0
+          )
+          .to(
+            heroFrameRef.current,
+            {
+              scale: 0.88,
+              borderRadius: '28px',
+              ease: 'power2.out',
+            },
+            0.2
+          );
+      }
+
+      // Staggered 3-step cards entrance
+      if (stepsRef.current) {
+        gsap.from('.step-card', {
+          y: 40,
+          opacity: 0,
+          duration: 0.85,
+          stagger: 0.14,
+          ease: 'power3.out',
+          scrollTrigger: {
+            trigger: stepsRef.current,
+            start: 'top 80%',
+            once: true,
+          },
+        });
+      }
     });
 
     return () => {
@@ -131,143 +183,128 @@ export function LandingPage() {
 
   return (
     <main id="main-content" className="bg-[#000000] text-white">
-      {/* HERO SECTION */}
-      <section className="pt-32 pb-20 px-4 md:px-8">
-        <div className="max-w-6xl mx-auto">
-          <div className="max-w-[680px]">
-            <div className="hero-stagger inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#181818] border border-[#272727] mb-6">
-              <span className="flex items-end gap-0.5 h-3" aria-hidden="true">
-                <span className="eq-bar w-0.5 h-3 bg-[#4ADE80]" style={{ animationDelay: '0ms' }} />
-                <span className="eq-bar w-0.5 h-2 bg-[#4ADE80]" style={{ animationDelay: '180ms' }} />
-                <span className="eq-bar w-0.5 h-3 bg-[#4ADE80]" style={{ animationDelay: '360ms' }} />
-              </span>
-              <span className="caption-4 font-mono text-[#9B9B9B]">
-                Powered by CoinGecko Onchain API &amp; Solana
-              </span>
+      <PreloaderSweep />
+      <FixedTelemetryHud />
+
+      {/* CHAPTER 1: STICKY VIEWPORT-COMPRESSING HERO WITH REACTIVE VERTICAL SLAT CANVAS */}
+      <div ref={heroTriggerRef} className="relative lg:h-[165vh] bg-[#131209]">
+        <div className="lg:sticky lg:top-0 lg:h-screen flex items-center justify-center overflow-hidden">
+          <div
+            ref={heroFrameRef}
+            className="relative w-full min-h-screen lg:h-full bg-[#000000] border border-[#272727] overflow-hidden flex flex-col justify-between pt-28 pb-10 px-4 md:px-10 will-change-transform"
+          >
+            {/* Full-bleed reactive vertical-bar depth canvas */}
+            <div className="absolute inset-0 z-0 opacity-80">
+              <HeroDepthCanvas />
             </div>
 
-            <h1 className="hero-stagger heading-1 hero-heading-gradient mb-6">
-              Backtest Solana pools
-              <br />
-              including the dead ones
-            </h1>
-
-            <p className="hero-stagger body-3 text-[#9B9B9B] max-w-[680px] mb-8">
-              Stop trusting strategies tested only on survivors. Graveyard replays real CoinGecko
-              Solana pool history across living and drained markets, simulates concentrated LP fee
-              yield against impermanent loss, and executes verified swaps through Jupiter.
-            </p>
-
-            <div className="hero-stagger flex flex-wrap items-center gap-4 mb-12">
-              <MagneticButton to="/app" variant="primary">
-                <span>Open live terminal</span>
-                <ArrowRight size={16} weight="bold" />
-              </MagneticButton>
-              <span className="caption-2 text-[#9B9B9B]">
-                Free to run. No wallet or signup required.
-              </span>
-            </div>
-          </div>
-
-          {/* Hero Visual: Scanline Data Canvas + 3-column hairline telemetry spec bar */}
-          <div className="hero-stagger rounded-2xl bg-[#181818] border border-[#272727] p-2">
-            <div className="rounded-lg bg-[#000000] border border-[#272727] p-6">
-              <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
-                <div className="flex items-center gap-3">
-                  <Database size={18} className="text-[#4ADE80]" />
-                  <span className="title-4 font-mono text-white">
-                    SOLANA LONG TAIL SURVIVAL SCANNER
+            {/* Foreground editorial content */}
+            <div className="relative z-10 max-w-6xl mx-auto w-full flex-1 flex flex-col justify-between">
+              <div className="max-w-[680px] hero-copy-block pt-4 md:pt-10">
+                <div className="hero-fade inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#181818]/90 backdrop-blur-md border border-[#272727] mb-6">
+                  <Database size={14} className="text-[#4ADE80]" />
+                  <span className="caption-4 font-mono text-[#9B9B9B]">
+                    SOLANA LONG TAIL QUANT ENGINE · COINGECKO ONCHAIN API
                   </span>
                 </div>
-                <div className="flex items-center gap-4 caption-4 font-mono text-[#9B9B9B]">
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-sm bg-[#4ADE80]" />
-                    Active liquidity
+
+                <h1 className="heading-1 hero-heading-gradient mb-6">
+                  <span className="block overflow-hidden pb-1">
+                    <span className="hero-word inline-block">Backtest Solana pools</span>
                   </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-sm bg-[#EF4444]" />
-                    Drained pools
+                  <span className="block overflow-hidden pb-1">
+                    <span className="hero-word inline-block">including the dead ones</span>
+                  </span>
+                </h1>
+
+                <p className="hero-fade body-3 text-[#9B9B9B] max-w-[580px] mb-8">
+                  Stop trusting strategies tested only on survivors. Graveyard replays real
+                  CoinGecko Solana pool history across living and drained markets, models
+                  concentrated LP fees against impermanent loss, and executes verified swaps through
+                  Jupiter.
+                </p>
+
+                <div className="hero-fade flex flex-wrap items-center gap-4">
+                  <MagneticButton to="/app" variant="primary">
+                    <span>Open live terminal</span>
+                    <ArrowRight size={16} weight="bold" />
+                  </MagneticButton>
+                  <span className="caption-2 text-[#9B9B9B]">
+                    Free to run. No wallet or signup required.
                   </span>
                 </div>
               </div>
 
-              <div className="h-56 md:h-72 w-full">
-                <ScanlineCanvas />
-              </div>
-
-              {/* Asymmetric 3-column hairline spec strip */}
-              <div className="mt-6 pt-6 border-t border-[#272727] grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div className="pl-3 border-l border-[#313131]">
-                  <p className="caption-4 font-mono uppercase tracking-wider text-[#9B9B9B]">
-                    Mode A
-                  </p>
-                  <p className="title-3 text-white mt-1">Strategy Backtester</p>
-                  <p className="caption-2 text-[#9B9B9B] mt-1">
-                    Survivors only vs full cohort reality
-                  </p>
+              {/* Bottom Editorial Spec Bar (motionsites.ai asymmetric 3-column hairline bar) */}
+              <div className="hero-fade mt-12 pt-6 border-t border-[#272727] flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+                <div className="hidden lg:flex items-center gap-3">
+                  <a
+                    href="#thesis"
+                    aria-label="Scroll to thesis"
+                    className="hero-orbit-cta w-12 h-12 rounded-full bg-[#181818]/90 border border-[#313131] hover:bg-white hover:text-black text-white flex items-center justify-center transition-colors duration-300 quant-transition"
+                  >
+                    <ArrowDown size={18} weight="bold" />
+                  </a>
+                  <span className="caption-4 font-mono text-[#9B9B9B] uppercase tracking-wider">
+                    Scroll to explore
+                  </span>
                 </div>
-                <div className="pl-3 border-l border-[#313131]">
-                  <p className="caption-4 font-mono uppercase tracking-wider text-[#9B9B9B]">
-                    Mode B
-                  </p>
-                  <p className="title-3 text-white mt-1">LP Position Simulator</p>
-                  <p className="caption-2 text-[#9B9B9B] mt-1">
-                    Meteora, Raydium, and Orca fee vs IL math
-                  </p>
-                </div>
-                <div className="pl-3 border-l border-[#313131]">
-                  <p className="caption-4 font-mono uppercase tracking-wider text-[#9B9B9B]">
-                    Execution
-                  </p>
-                  <p className="title-3 text-white mt-1">Jupiter &amp; Solana Blinks</p>
-                  <p className="caption-2 text-[#9B9B9B] mt-1">
-                    Direct wallet swap and shareable action links
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
 
-      {/* MANDATORY WORD-BY-WORD TAGLINE REVEAL SECTION */}
-      <TaglineReveal text="Every winning Solana chart hides dozens of drained pools that vanished before anyone ran a backtest. Measure the real edge before risking a single SOL." />
-
-      {/* BENEFITS SECTION */}
-      <RevealSection className="py-24 px-4 md:px-8">
-        <div className="max-w-6xl mx-auto">
-          <div className="max-w-[680px] mb-12">
-            <p className="caption-4 font-mono uppercase tracking-widest text-[#9B9B9B] mb-3">
-              Built for honest quant research
-            </p>
-            <h2 className="heading-3 text-white">
-              Real onchain history instead of cherry picked winners
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {BENEFITS.map((item) => {
-              const Icon = item.icon;
-              return (
-                <article
-                  key={item.title}
-                  className="rounded-2xl bg-[#181818] border border-[#272727] p-6 hover:border-[#313131] transition-colors duration-300 quant-transition"
-                >
-                  <div className="w-10 h-10 rounded-lg bg-[#272727] border border-[#313131] flex items-center justify-center mb-4">
-                    <Icon size={20} className="text-white" />
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 bg-[#000000]/80 backdrop-blur-md rounded-xl p-4 border border-[#272727]">
+                  <div className="pl-3 border-l border-[#313131]">
+                    <p className="caption-5 font-mono uppercase tracking-wider text-[#9B9B9B]">
+                      Mode A
+                    </p>
+                    <p className="title-4 text-white mt-0.5">Strategy Backtester</p>
+                    <p className="caption-5 text-[#9B9B9B] mt-0.5">
+                      Survivors vs full cohort delta
+                    </p>
                   </div>
-                  <h3 className="title-1 text-white mb-2">{item.title}</h3>
-                  <p className="body-6 text-[#9B9B9B]">{item.detail}</p>
-                </article>
-              );
-            })}
+                  <div className="pl-3 border-l border-[#313131]">
+                    <p className="caption-5 font-mono uppercase tracking-wider text-[#9B9B9B]">
+                      Mode B
+                    </p>
+                    <p className="title-4 text-white mt-0.5">LP Position Simulator</p>
+                    <p className="caption-5 text-[#9B9B9B] mt-0.5">
+                      Meteora, Raydium, Orca math
+                    </p>
+                  </div>
+                  <div className="pl-3 border-l border-[#313131]">
+                    <p className="caption-5 font-mono uppercase tracking-wider text-[#9B9B9B]">
+                      Execution
+                    </p>
+                    <p className="title-4 text-white mt-0.5">Jupiter &amp; Blinks</p>
+                    <p className="caption-5 text-[#9B9B9B] mt-0.5">
+                      Wallet swap &amp; X action links
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
-      </RevealSection>
+      </div>
 
-      {/* HOW IT WORKS SECTION */}
-      <RevealSection className="py-24 px-4 md:px-8 bg-[#181818] border-t border-b border-[#272727]">
-        <div className="max-w-6xl mx-auto">
+      {/* LIVE SOLANA POOL TICKER MARQUEE */}
+      <LiveTickerStrip />
+
+      {/* CHAPTER 2: MANDATORY WORD-BY-WORD SCROLL-SCRUBBED TAGLINE REVEAL */}
+      <div id="thesis">
+        <TaglineReveal text="Every winning Solana chart hides dozens of drained pools that vanished before anyone ran a backtest. Measure the real edge before risking a single SOL." />
+      </div>
+
+      {/* SEAMLESS WAVY VERTICAL-SLAT TRANSITION BAND */}
+      <SlatTransitionBand fromColor="#000000" toColor="#181818" />
+
+      {/* CHAPTER 3: PINNED SCROLL-SCRUBBED QUANT CARD FLY-IN STAGE */}
+      <ScrollCardStage />
+
+      {/* SEAMLESS WAVY VERTICAL-SLAT TRANSITION BAND (INVERTED) */}
+      <SlatTransitionBand fromColor="#000000" toColor="#181818" invert />
+
+      {/* CHAPTER 4: HOW IT WORKS (STAGGERED SCROLL REVEAL) */}
+      <section className="py-24 px-4 md:px-8 bg-[#000000]">
+        <div ref={stepsRef} className="max-w-6xl mx-auto">
           <div className="max-w-[680px] mb-12">
             <p className="caption-4 font-mono uppercase tracking-widest text-[#9B9B9B] mb-3">
               Workflow
@@ -279,7 +316,7 @@ export function LandingPage() {
             {STEPS.map((s) => (
               <div
                 key={s.step}
-                className="rounded-2xl bg-[#1F1F1F] border border-[#272727] p-6 flex flex-col justify-between"
+                className="step-card rounded-2xl bg-[#181818] border border-[#272727] hover:border-[#313131] p-6 flex flex-col justify-between transition-colors duration-300"
               >
                 <div>
                   <span className="caption-3 font-mono text-[#4ADE80]">{s.step}</span>
@@ -290,10 +327,10 @@ export function LandingPage() {
             ))}
           </div>
         </div>
-      </RevealSection>
+      </section>
 
-      {/* ECOSYSTEM & DATA TRANSPARENCY PROOF */}
-      <RevealSection className="py-24 px-4 md:px-8">
+      {/* DATA INTEGRITY & PARTNER PROOF */}
+      <RevealSection className="py-24 px-4 md:px-8 border-t border-[#272727] bg-[#000000]">
         <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-8 items-center">
           <div>
             <p className="caption-4 font-mono uppercase tracking-widest text-[#9B9B9B] mb-3">

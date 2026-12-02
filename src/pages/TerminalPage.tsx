@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { ChartLineUp, Coins, Database, Wallet } from '@phosphor-icons/react';
 import { BacktesterPanel } from '../components/BacktesterPanel';
 import { JupiterSwapDrawer, type SwapTarget } from '../components/JupiterSwapDrawer';
+import { LiveTickerStrip } from '../components/LiveTickerStrip';
 import { LpSimulatorPanel } from '../components/LpSimulatorPanel';
 import { detectSolanaProvider, shortenAddress } from '../lib/solanaWallet';
 
@@ -57,8 +58,11 @@ export function TerminalPage() {
   };
 
   return (
-    <main id="main-content" className="min-h-screen bg-[#000000] text-white pt-28 pb-20 px-4 md:px-8">
-      <div className="max-w-6xl mx-auto space-y-6">
+    <main id="main-content" className="min-h-screen bg-[#000000] text-white pt-24 pb-20">
+      <div className="mb-8">
+        <LiveTickerStrip />
+      </div>
+      <div className="max-w-6xl mx-auto px-4 md:px-8 space-y-6">
         {/* Top Terminal Bar */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-[#272727]">
           <div>
@@ -129,12 +133,14 @@ export function TerminalPage() {
           </div>
         )}
 
-        {/* Active Mode Workspace */}
-        {mode === 'backtest' ? (
-          <BacktesterPanel onOpenSwap={(t) => setSwapTarget(t)} />
-        ) : (
-          <LpSimulatorPanel onOpenSwap={(t) => setSwapTarget(t)} />
-        )}
+        {/* Active Mode Workspace with weighted entrance transition */}
+        <div key={mode} className="panel-enter">
+          {mode === 'backtest' ? (
+            <BacktesterPanel onOpenSwap={(t) => setSwapTarget(t)} />
+          ) : (
+            <LpSimulatorPanel onOpenSwap={(t) => setSwapTarget(t)} />
+          )}
+        </div>
       </div>
 
       {/* Jupiter Swap & Blink Slide-Over */}
