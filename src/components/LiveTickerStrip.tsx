@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { PoolSummary } from '../types/quant';
+import { TokenAvatar } from './TokenAvatar';
 
 /**
  * Live continuous marquee strip streaming real Solana pool snapshots from CoinGecko Onchain API.
@@ -53,6 +54,7 @@ export function LiveTickerStrip() {
                       : 'bg-[#EF4444]'
                 }`}
               />
+              <TokenAvatar src={p.baseTokenImageUrl} symbol={p.baseTokenSymbol} size="sm" />
               <span className="caption-3 font-mono text-white">{p.baseTokenSymbol}</span>
               <span className="caption-5 font-mono text-[#9B9B9B] uppercase">{p.dex}</span>
               <span

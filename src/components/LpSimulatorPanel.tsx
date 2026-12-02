@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
   ArrowUpRight,
-  Coins,
   MagnifyingGlass,
   Play,
   ShieldWarning,
@@ -10,6 +9,7 @@ import {
 import type { LpSimConfig, LpSimResult, PoolSummary } from '../types/quant';
 import { LpComparisonChart } from './LpComparisonChart';
 import type { SwapTarget } from './JupiterSwapDrawer';
+import { TokenAvatar } from './TokenAvatar';
 
 interface LpSimulatorPanelProps {
   onOpenSwap: (target: SwapTarget) => void;
@@ -136,26 +136,52 @@ export function LpSimulatorPanel({ onOpenSwap }: LpSimulatorPanelProps) {
           </div>
         </form>
 
-        {/* Pool Dropdown */}
+        {/* Visual Pool List with Real Token Logos */}
         <div>
-          <label htmlFor="lp-pool" className="block caption-4 font-mono text-[#9B9B9B] mb-1.5">
+          <span className="block caption-4 font-mono text-[#9B9B9B] mb-2">
             SELECT LIVE POOL
-          </label>
+          </span>
           {loadingPools ? (
-            <div className="h-10 rounded-lg bg-[#272727] animate-pulse" />
-          ) : (
-            <select
-              id="lp-pool"
-              value={selectedPool}
-              onChange={(e) => setSelectedPool(e.target.value)}
-              className="w-full rounded-lg bg-[#000000] border border-[#272727] px-3 py-2 text-white body-5"
-            >
-              {pools.slice(0, 18).map((p) => (
-                <option key={p.address} value={p.address}>
-                  {p.name} ({p.dex}) · {formatUsd(p.reserveUsd)} TVL
-                </option>
+            <div className="space-y-2">
+              {[0, 1, 2, 3].map((k) => (
+                <div key={k} className="h-12 rounded-lg bg-[#272727] animate-pulse" />
               ))}
-            </select>
+            </div>
+          ) : (
+            <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+              {pools.slice(0, 16).map((p) => {
+                const active = selectedPool === p.address;
+                return (
+                  <button
+                    key={p.address}
+                    type="button"
+                    onClick={() => setSelectedPool(p.address)}
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-left cursor-pointer transition-colors duration-200 ${
+                      active
+                        ? 'bg-[#272727] border-white text-white'
+                        : 'bg-[#000000] border-[#272727] text-[#9B9B9B] hover:border-[#313131] hover:text-white'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <TokenAvatar
+                        src={p.baseTokenImageUrl}
+                        symbol={p.baseTokenSymbol}
+                        size="sm"
+                      />
+                      <div className="min-w-0">
+                        <p className="body-5 text-white truncate">{p.name}</p>
+                        <p className="caption-5 font-mono text-[#9B9B9B] uppercase truncate">
+                          {p.dex}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="caption-5 font-mono text-[#9B9B9B] shrink-0">
+                      {formatUsd(p.reserveUsd)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           )}
         </div>
 
@@ -283,8 +309,12 @@ export function LpSimulatorPanel({ onOpenSwap }: LpSimulatorPanelProps) {
             {/* Pool Header Card */}
             <div className="rounded-2xl bg-[#181818] border border-[#272727] p-6 flex flex-wrap items-center justify-between gap-4">
               <div>
-                <div className="flex items-center gap-2">
-                  <Coins size={18} className="text-[#4ADE80]" />
+                <div className="flex items-center gap-2.5">
+                  <TokenAvatar
+                    src={result.pool.baseTokenImageUrl}
+                    symbol={result.pool.baseTokenSymbol}
+                    size="md"
+                  />
                   <h3 className="title-1 text-white">{result.pool.name}</h3>
                   <span className="px-2 py-0.5 rounded bg-[#000000] border border-[#272727] caption-5 font-mono uppercase text-[#9B9B9B]">
                     {result.pool.dex}
@@ -315,6 +345,7 @@ export function LpSimulatorPanel({ onOpenSwap }: LpSimulatorPanelProps) {
                         symbol: result.pool.baseTokenSymbol,
                         tokenMint: result.pool.baseTokenAddress,
                         poolAddress: result.pool.address,
+                        imageUrl: result.pool.baseTokenImageUrl,
                       })
                     }
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white text-black button-sm hover:bg-[#e5e5e5] cursor-pointer"

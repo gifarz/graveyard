@@ -144,6 +144,7 @@ export function simulatePoolTrade(
     dex: pool.dex,
     baseTokenSymbol: pool.baseTokenSymbol,
     baseTokenAddress: pool.baseTokenAddress,
+    baseTokenImageUrl: pool.baseTokenImageUrl,
     poolStatus: pool.status,
     entryTimestamp: entryCandle[0],
     exitTimestamp,

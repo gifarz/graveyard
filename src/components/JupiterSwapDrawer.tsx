@@ -10,11 +10,13 @@ import {
 } from '@phosphor-icons/react';
 import type { JupiterQuoteSummary } from '../types/quant';
 import { buildBlinkUrl, detectSolanaProvider, shortenAddress } from '../lib/solanaWallet';
+import { TokenAvatar } from './TokenAvatar';
 
 export interface SwapTarget {
   symbol: string;
   tokenMint: string;
   poolAddress?: string;
+  imageUrl?: string | null;
 }
 
 interface JupiterSwapDrawerProps {
@@ -162,10 +164,13 @@ export function JupiterSwapDrawer({
             </button>
           </div>
 
-          <div className="rounded-xl bg-[#000000] border border-[#272727] p-4 space-y-2">
-            <p className="caption-4 font-mono text-[#9B9B9B]">TARGET TOKEN</p>
-            <p className="title-2 text-white">{target.symbol}</p>
-            <p className="caption-5 font-mono text-[#9B9B9B] break-all">{target.tokenMint}</p>
+          <div className="rounded-xl bg-[#000000] border border-[#272727] p-4 flex items-center gap-3">
+            <TokenAvatar src={target.imageUrl} symbol={target.symbol} size="lg" />
+            <div className="min-w-0">
+              <p className="caption-5 font-mono text-[#9B9B9B]">TARGET TOKEN</p>
+              <p className="title-2 text-white">{target.symbol}</p>
+              <p className="caption-5 font-mono text-[#9B9B9B] truncate">{target.tokenMint}</p>
+            </div>
           </div>
 
           <div className="space-y-3">

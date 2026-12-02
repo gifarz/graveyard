@@ -11,6 +11,7 @@ import {
 import type { BacktestConfig, BacktestResult } from '../types/quant';
 import { DualEquityChart } from './DualEquityChart';
 import type { SwapTarget } from './JupiterSwapDrawer';
+import { TokenAvatar } from './TokenAvatar';
 
 interface BacktesterPanelProps {
   onOpenSwap: (target: SwapTarget) => void;
@@ -372,7 +373,12 @@ export function BacktesterPanel({ onOpenSwap }: BacktesterPanelProps) {
                           className="hover:bg-[#1F1F1F] transition-colors duration-200"
                         >
                           <td className="py-3 px-4">
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-3">
+                              <TokenAvatar
+                                src={t.baseTokenImageUrl}
+                                symbol={t.baseTokenSymbol}
+                                size="md"
+                              />
                               <div>
                                 <a
                                   href={t.gtUrl}
@@ -428,6 +434,7 @@ export function BacktesterPanel({ onOpenSwap }: BacktesterPanelProps) {
                                     symbol: t.baseTokenSymbol,
                                     tokenMint: t.baseTokenAddress,
                                     poolAddress: t.poolAddress,
+                                    imageUrl: t.baseTokenImageUrl,
                                   })
                                 }
                                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#272727] hover:bg-[#313131] text-white caption-4 cursor-pointer transition-colors duration-200"

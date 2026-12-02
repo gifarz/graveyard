@@ -7,6 +7,7 @@ export interface PoolSummary {
   dex: string;
   baseTokenSymbol: string;
   baseTokenAddress: string;
+  baseTokenImageUrl: string | null;
   quoteTokenSymbol: string;
   quoteTokenAddress: string;
   priceUsd: number;
@@ -43,6 +44,7 @@ export interface BacktestTrade {
   dex: string;
   baseTokenSymbol: string;
   baseTokenAddress: string;
+  baseTokenImageUrl: string | null;
   poolStatus: PoolStatus;
   entryTimestamp: number;
   exitTimestamp: number;
