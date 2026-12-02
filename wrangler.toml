@@ -1,0 +1,7 @@
+name = "graveyard-sol"
+compatibility_date = "2025-05-01"
+pages_build_output_dir = "dist"
+
+[vars]
+COINGECKO_API_TIER = "analyst"
+SOLANA_RPC_URL = "https://api.mainnet-beta.solana.com"
