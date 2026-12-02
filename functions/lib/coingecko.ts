@@ -12,7 +12,11 @@ interface EndpointConfig {
   baseUrl: string;
   headers: Record<string, string>;
   source: DataSourceKind;
+  hasKey: boolean;
 }
+
+// In-isolate hot cache (complements Cloudflare Edge Cache and survives burst traffic cleanly)
+const memoryCache = new Map<string, { expiresAt: number; value: unknown }>();
 
 export function resolveCoinGeckoConfig(env: EnvBindings): EndpointConfig {
   const apiKey = (env.COINGECKO_API_KEY || '').trim();
@@ -24,8 +28,10 @@ export function resolveCoinGeckoConfig(env: EnvBindings): EndpointConfig {
       headers: {
         Accept: 'application/json',
         'x-cg-pro-api-key': apiKey,
+        'User-Agent': 'GraveyardSolanaQuant/1.0',
       },
       source: 'coingecko-pro',
+      hasKey: true,
     };
   }
 
@@ -35,19 +41,26 @@ export function resolveCoinGeckoConfig(env: EnvBindings): EndpointConfig {
       headers: {
         Accept: 'application/json',
         'x-cg-demo-api-key': apiKey,
+        'User-Agent': 'GraveyardSolanaQuant/1.0',
       },
       source: 'coingecko-demo',
+      hasKey: true,
     };
   }
 
-  // Public CoinGecko / GeckoTerminal Solana Onchain v2 API (exact same JSON:API schema)
   return {
     baseUrl: 'https://api.geckoterminal.com/api/v2',
     headers: {
       Accept: 'application/json;version=20230302',
+      'User-Agent': 'GraveyardSolanaQuant/1.0',
     },
     source: 'coingecko-geckoterminal',
+    hasKey: false,
   };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function fetchJsonCached<T>(
@@ -55,6 +68,12 @@ async function fetchJsonCached<T>(
   headers: Record<string, string>,
   ttlSeconds: number
 ): Promise<T> {
+  const now = Date.now();
+  const memHit = memoryCache.get(url);
+  if (memHit && memHit.expiresAt > now) {
+    return memHit.value as T;
+  }
+
   const cacheKey = new Request(url, { method: 'GET' });
   const cacheStorage = typeof caches !== 'undefined' ? (caches as unknown as { default?: Cache }) : null;
   const edgeCache = cacheStorage?.default;
@@ -62,33 +81,54 @@ async function fetchJsonCached<T>(
   if (edgeCache) {
     const cached = await edgeCache.match(cacheKey);
     if (cached) {
-      return (await cached.json()) as T;
+      const parsed = (await cached.json()) as T;
+      memoryCache.set(url, { expiresAt: now + ttlSeconds * 1000, value: parsed });
+      return parsed;
     }
   }
 
-  const res = await fetch(url, {
-    method: 'GET',
-    headers,
-  });
+  // Retry once on transient 429 with brief backoff
+  let lastStatus = 0;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = await fetch(url, { method: 'GET', headers });
+    lastStatus = res.status;
 
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw new Error(`CoinGecko upstream error ${res.status}: ${body.slice(0, 180)}`);
+    if (res.ok) {
+      const data = (await res.json()) as T;
+      memoryCache.set(url, { expiresAt: now + ttlSeconds * 1000, value: data });
+
+      if (edgeCache) {
+        const responseToCache = new Response(JSON.stringify(data), {
+          headers: {
+            'Content-Type': 'application/json',
+            'Cache-Control': `public, max-age=${ttlSeconds}`,
+          },
+        });
+        await edgeCache.put(cacheKey, responseToCache).catch(() => {});
+      }
+      return data;
+    }
+
+    if (res.status === 429 && attempt === 0) {
+      await sleep(700);
+      continue;
+    }
+
+    break;
   }
 
-  const data = (await res.json()) as T;
-
-  if (edgeCache) {
-    const responseToCache = new Response(JSON.stringify(data), {
-      headers: {
-        'Content-Type': 'application/json',
-        'Cache-Control': `public, max-age=${ttlSeconds}`,
-      },
-    });
-    await edgeCache.put(cacheKey, responseToCache).catch(() => {});
+  // If stale in-memory value exists during a rate-limit spike, serve stale gracefully
+  if (memHit) {
+    return memHit.value as T;
   }
 
-  return data;
+  if (lastStatus === 429) {
+    throw new Error(
+      'CoinGecko public onchain feed is temporarily rate limited on shared edge IPs. Configure COINGECKO_API_KEY (Analyst tier) for dedicated 500 req/min access, or retry in 15 seconds.'
+    );
+  }
+
+  throw new Error(`CoinGecko API returned HTTP ${lastStatus}. Please retry in a moment.`);
 }
 
 interface RawPoolResource {
@@ -202,25 +242,31 @@ export async function fetchSolanaPools(
   page = 1
 ): Promise<{ source: DataSourceKind; pools: PoolSummary[] }> {
   const cfg = resolveCoinGeckoConfig(env);
+  const ttl = cfg.hasKey ? 120 : 300;
 
   if (mode === 'mixed') {
-    const [trendingRes, newRes] = await Promise.all([
-      fetchJsonCached<RawPoolsResponse>(
-        `${cfg.baseUrl}/networks/solana/trending_pools?page=1`,
-        cfg.headers,
-        60
-      ),
-      fetchJsonCached<RawPoolsResponse>(
+    const trendingRes = await fetchJsonCached<RawPoolsResponse>(
+      `${cfg.baseUrl}/networks/solana/trending_pools?page=1`,
+      cfg.headers,
+      ttl
+    );
+
+    let newData: RawPoolResource[] = [];
+    try {
+      const newRes = await fetchJsonCached<RawPoolsResponse>(
         `${cfg.baseUrl}/networks/solana/new_pools?page=1`,
         cfg.headers,
-        60
-      ),
-    ]);
+        ttl
+      );
+      newData = newRes.data || [];
+    } catch {
+      // If public tier throttles the second call, gracefully continue with trending pools
+    }
 
     const seen = new Set<string>();
     const combined: PoolSummary[] = [];
 
-    for (const raw of [...(trendingRes.data || []), ...(newRes.data || [])]) {
+    for (const raw of [...(trendingRes.data || []), ...newData]) {
       const p = normalizePool(raw);
       if (p.address && !seen.has(p.address)) {
         seen.add(p.address);
@@ -238,7 +284,7 @@ export async function fetchSolanaPools(
         ? `/networks/solana/new_pools?page=${page}`
         : `/networks/solana/pools?page=${page}`;
 
-  const json = await fetchJsonCached<RawPoolsResponse>(`${cfg.baseUrl}${path}`, cfg.headers, 60);
+  const json = await fetchJsonCached<RawPoolsResponse>(`${cfg.baseUrl}${path}`, cfg.headers, ttl);
   return {
     source: cfg.source,
     pools: (json.data || []).map(normalizePool),
@@ -252,7 +298,7 @@ export async function searchSolanaPools(
   const cfg = resolveCoinGeckoConfig(env);
   const encoded = encodeURIComponent(query.trim());
   const url = `${cfg.baseUrl}/search/pools?query=${encoded}&network=solana&page=1`;
-  const json = await fetchJsonCached<RawPoolsResponse>(url, cfg.headers, 60);
+  const json = await fetchJsonCached<RawPoolsResponse>(url, cfg.headers, 180);
   return {
     source: cfg.source,
     pools: (json.data || []).map(normalizePool),
@@ -265,7 +311,7 @@ export async function fetchSolanaPoolDetail(
 ): Promise<{ source: DataSourceKind; pool: PoolSummary }> {
   const cfg = resolveCoinGeckoConfig(env);
   const url = `${cfg.baseUrl}/networks/solana/pools/${encodeURIComponent(poolAddress)}`;
-  const json = await fetchJsonCached<RawSinglePoolResponse>(url, cfg.headers, 60);
+  const json = await fetchJsonCached<RawSinglePoolResponse>(url, cfg.headers, 180);
   return {
     source: cfg.source,
     pool: normalizePool(json.data),
@@ -280,10 +326,10 @@ export async function fetchPoolOhlcv(
   limit: number
 ): Promise<{ source: DataSourceKind; candles: OhlcvCandle[] }> {
   const cfg = resolveCoinGeckoConfig(env);
+  const ttl = cfg.hasKey ? 300 : 900;
   const url = `${cfg.baseUrl}/networks/solana/pools/${encodeURIComponent(poolAddress)}/ohlcv/${timeframe}?aggregate=${aggregate}&limit=${limit}&currency=usd`;
-  const json = await fetchJsonCached<RawOhlcvResponse>(url, cfg.headers, 180);
+  const json = await fetchJsonCached<RawOhlcvResponse>(url, cfg.headers, ttl);
   const list = json.data?.attributes?.ohlcv_list || [];
-  // CoinGecko returns newest-first; sort ascending chronologically for accurate simulation
   const sorted = [...list].sort((a, b) => a[0] - b[0]);
   return {
     source: cfg.source,

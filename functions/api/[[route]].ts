@@ -77,11 +77,14 @@ app.post('/backtest', async (c) => {
 
     const { source, pools } = await fetchSolanaPools(c.env || {}, fetchMode);
 
-    // Filter by minLiquidityUsd and keep a balanced sample of active + dying/dead pools (max 10 pools per run to respect rate limits)
+    const cfg = resolveCoinGeckoConfig(c.env || {});
+    const maxSample = cfg.hasKey ? 10 : 5;
+    const batchSize = cfg.hasKey ? 4 : 2;
+
     const qualified = pools.filter((p) => p.reserveUsd >= config.minLiquidityUsd);
-    const deadOrDying = qualified.filter((p) => p.status !== 'active').slice(0, 5);
-    const active = qualified.filter((p) => p.status === 'active').slice(0, 10 - deadOrDying.length);
-    const sample = [...active, ...deadOrDying].slice(0, 10);
+    const deadOrDying = qualified.filter((p) => p.status !== 'active').slice(0, Math.ceil(maxSample / 2));
+    const active = qualified.filter((p) => p.status === 'active').slice(0, maxSample - deadOrDying.length);
+    const sample = [...active, ...deadOrDying].slice(0, maxSample);
 
     if (sample.length === 0) {
       return c.json(
@@ -96,10 +99,9 @@ app.post('/backtest', async (c) => {
     const aggregate = config.timeframe === 'minute' ? 15 : 1;
     const limit = Math.min(100, config.maxHoldCandles + 6);
 
-    // Fetch real OHLCV candles in small batches of 4 to stay fast and respectful of upstream rate limits
     const trades = [];
-    for (let i = 0; i < sample.length; i += 4) {
-      const batch = sample.slice(i, i + 4);
+    for (let i = 0; i < sample.length; i += batchSize) {
+      const batch = sample.slice(i, i + batchSize);
       const settled = await Promise.allSettled(
         batch.map(async (pool) => {
           const { candles } = await fetchPoolOhlcv(

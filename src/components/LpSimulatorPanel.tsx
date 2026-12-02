@@ -182,12 +182,12 @@ export function LpSimulatorPanel({ onOpenSwap }: LpSimulatorPanelProps) {
               id="lp-fee"
               value={feeTierBps}
               onChange={(e) => setFeeTierBps(Number(e.target.value))}
-              className="w-full rounded-lg bg-[#000000] border border-[#272727] px-3 py-2 text-white font-mono body-5"
+              className="w-full rounded-lg bg-[#000000] border border-[#272727] px-3 py-2 text-white font-mono body-5 whitespace-nowrap"
             >
-              <option value={5}>0.05% (5 bps)</option>
-              <option value={25}>0.25% (25 bps)</option>
-              <option value={30}>0.30% (30 bps)</option>
-              <option value={100}>1.00% (100 bps)</option>
+              <option value={5}>0.05%</option>
+              <option value={25}>0.25%</option>
+              <option value={30}>0.30%</option>
+              <option value={100}>1.00%</option>
             </select>
           </div>
         </div>
