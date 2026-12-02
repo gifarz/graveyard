@@ -1,17 +1,21 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface HeroDepthCanvasProps {
   className?: string;
 }
 
 /**
- * Full-bleed reactive vertical-slat orderbook & pool survival canvas.
- * Inspired by motionsites.ai vertical-slat contrast sweeps:
- * 120 vertical bars sweep in on load, react smoothly to cursor X/Y proximity,
- * and pause automatically via IntersectionObserver when offscreen.
+ * Framed interactive vertical-slat survival & liquidity depth canvas.
+ * Lives cleanly inside the right-hand hero quant stage (never behind body copy),
+ * responds smoothly to cursor hover with live bar inspection, and pauses when offscreen.
  */
 export function HeroDepthCanvas({ className = '' }: HeroDepthCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [hoveredInfo, setHoveredInfo] = useState<{
+    index: number;
+    status: 'SURVIVOR' | 'DECAYING' | 'DRAINED';
+    retentionPct: number;
+  } | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -24,28 +28,28 @@ export function HeroDepthCanvas({ className = '' }: HeroDepthCanvasProps) {
     let isVisible = true;
     const startTime = performance.now();
 
-    const mouse = { x: -9999, y: -9999, targetX: -9999, active: false };
+    const mouse = { x: -9999, targetX: -9999, active: false };
 
-    const BAR_COUNT = 108;
+    const BAR_COUNT = 56;
     const bars = Array.from({ length: BAR_COUNT }, (_, i) => {
       const s = Math.sin((i + 1) * 19.371) * 43758.5453;
       const frac = s - Math.floor(s);
       const norm = i / BAR_COUNT;
-      // Left-to-right survival decay distribution with occasional breakout spikes
-      const isSurvivor = norm < 0.22 || (i % 11 === 0 && frac > 0.42);
-      const isDead = norm > 0.62 && !isSurvivor;
+      const isSurvivor = norm < 0.2 || (i % 9 === 0 && frac > 0.48);
+      const isDead = norm > 0.56 && !isSurvivor;
       const baseH = isSurvivor
-        ? 0.34 + frac * 0.48
+        ? 0.45 + frac * 0.42
         : isDead
-          ? 0.05 + frac * 0.14
-          : 0.14 + frac * 0.28;
+          ? 0.06 + frac * 0.14
+          : 0.18 + frac * 0.28;
       return {
         isSurvivor,
         isDead,
         baseH,
+        retentionPct: Math.round(baseH * 100),
         phase: frac * Math.PI * 2,
-        speed: 0.0008 + frac * 0.001,
-        delay: i * 9,
+        speed: 0.0009 + frac * 0.0008,
+        delay: i * 12,
       };
     });
 
@@ -59,24 +63,37 @@ export function HeroDepthCanvas({ className = '' }: HeroDepthCanvasProps) {
 
     const onPointerMove = (e: PointerEvent) => {
       const rect = canvas.getBoundingClientRect();
-      mouse.targetX = e.clientX - rect.left;
-      mouse.y = e.clientY - rect.top;
-      mouse.active =
-        e.clientX >= rect.left &&
-        e.clientX <= rect.right &&
-        e.clientY >= rect.top &&
-        e.clientY <= rect.bottom;
+      const localX = e.clientX - rect.left;
+      mouse.targetX = localX;
+      mouse.active = true;
+
+      const idx = Math.min(BAR_COUNT - 1, Math.max(0, Math.floor((localX / rect.width) * BAR_COUNT)));
+      const b = bars[idx];
+      if (b) {
+        setHoveredInfo({
+          index: idx + 1,
+          status: b.isSurvivor ? 'SURVIVOR' : b.isDead ? 'DRAINED' : 'DECAYING',
+          retentionPct: b.retentionPct,
+        });
+      }
+    };
+
+    const onPointerLeave = () => {
+      mouse.active = false;
+      mouse.targetX = -9999;
+      setHoveredInfo(null);
     };
 
     resize();
     window.addEventListener('resize', resize);
-    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    canvas.addEventListener('pointermove', onPointerMove, { passive: true });
+    canvas.addEventListener('pointerleave', onPointerLeave);
 
     const observer = new IntersectionObserver(
       (entries) => {
         isVisible = entries[0]?.isIntersecting ?? true;
       },
-      { rootMargin: '20% 0px' }
+      { rootMargin: '15% 0px' }
     );
     observer.observe(canvas);
 
@@ -87,14 +104,14 @@ export function HeroDepthCanvas({ className = '' }: HeroDepthCanvasProps) {
         const h = rect.height;
         const elapsed = now - startTime;
 
-        mouse.x += (mouse.targetX - mouse.x) * 0.12;
+        mouse.x += (mouse.targetX - mouse.x) * 0.18;
         ctx.clearRect(0, 0, w, h);
 
-        // Architectural subtle grid lines
-        ctx.strokeStyle = 'rgba(49, 49, 49, 0.38)';
+        // Crisp subtle horizontal gridlines
+        ctx.strokeStyle = '#272727';
         ctx.lineWidth = 1;
-        for (let g = 1; g <= 4; g++) {
-          const y = Math.floor((h * g) / 5) + 0.5;
+        for (let g = 1; g <= 3; g++) {
+          const y = Math.floor((h * g) / 4) + 0.5;
           ctx.beginPath();
           ctx.moveTo(0, y);
           ctx.lineTo(w, y);
@@ -102,50 +119,49 @@ export function HeroDepthCanvas({ className = '' }: HeroDepthCanvasProps) {
         }
 
         const step = w / BAR_COUNT;
-        const baseBarW = Math.max(1.5, step * 0.36);
+        const baseBarW = Math.max(3, step * 0.48);
 
         for (let i = 0; i < BAR_COUNT; i++) {
           const b = bars[i];
           const progress = reducedMotion
             ? 1
-            : Math.min(1, Math.max(0, (elapsed - b.delay) / 1100));
+            : Math.min(1, Math.max(0, (elapsed - b.delay) / 950));
           const eased = 1 - Math.pow(1 - progress, 4);
 
           const xCenter = i * step + step * 0.5;
-          let pointerBoost = 0;
+          let boost = 0;
           if (!reducedMotion && mouse.active) {
             const dist = Math.abs(xCenter - mouse.x);
-            if (dist < 140) {
-              pointerBoost = Math.pow(1 - dist / 140, 2) * 0.24;
+            if (dist < 75) {
+              boost = Math.pow(1 - dist / 75, 2) * 0.16;
             }
           }
 
-          const wave = reducedMotion ? 0 : Math.sin(now * b.speed + b.phase) * 0.04;
-          const totalNorm = Math.max(0.025, Math.min(0.94, (b.baseH + wave + pointerBoost) * eased));
-          const barH = totalNorm * (h * 0.88);
-          const barW = baseBarW * (1 + pointerBoost * 1.4);
-          const x = xCenter - barW * 0.5;
-          const y = h - barH;
+          const wave = reducedMotion ? 0 : Math.sin(now * b.speed + b.phase) * 0.025;
+          const normH = Math.max(0.04, Math.min(0.92, (b.baseH + wave + boost) * eased));
+          const barH = normH * (h - 20);
+          const x = xCenter - baseBarW * 0.5;
+          const y = h - barH - 4;
 
-          if (pointerBoost > 0.08) {
+          if (boost > 0.06) {
             ctx.fillStyle = b.isDead ? '#EF4444' : '#4ADE80';
           } else if (b.isSurvivor) {
-            ctx.fillStyle = i < 10 ? 'rgba(255,255,255,0.82)' : 'rgba(74,222,128,0.68)';
+            ctx.fillStyle = i < 6 ? '#FFFFFF' : '#4ADE80';
           } else if (b.isDead) {
-            ctx.fillStyle = 'rgba(239,68,68,0.48)';
+            ctx.fillStyle = '#7F1D1D';
           } else {
-            ctx.fillStyle = 'rgba(63,63,70,0.42)';
+            ctx.fillStyle = '#313131';
           }
 
-          ctx.fillRect(x, y, barW, barH);
+          ctx.fillRect(x, y, baseBarW, barH);
 
-          // Crisp cap tick at top of each vertical bar
+          // Crisp top cap
           ctx.fillStyle = b.isDead
-            ? 'rgba(239,68,68,0.9)'
+            ? '#EF4444'
             : b.isSurvivor
               ? '#FFFFFF'
-              : 'rgba(155,155,155,0.5)';
-          ctx.fillRect(x, y, barW, 2);
+              : '#71717A';
+          ctx.fillRect(x, y, baseBarW, 2);
         }
       }
 
@@ -159,16 +175,29 @@ export function HeroDepthCanvas({ className = '' }: HeroDepthCanvasProps) {
     return () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
-      window.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerleave', onPointerLeave);
       observer.disconnect();
     };
   }, []);
 
   return (
-    <canvas
-      ref={canvasRef}
-      aria-hidden="true"
-      className={`block w-full h-full pointer-events-none ${className}`}
-    />
+    <div className={`relative w-full h-full flex flex-col ${className}`}>
+      <div className="flex items-center justify-between gap-2 mb-3 caption-5 font-mono text-[#9B9B9B]">
+        <span>
+          {hoveredInfo
+            ? `POOL #${String(hoveredInfo.index).padStart(2, '0')} · ${hoveredInfo.status} · ${hoveredInfo.retentionPct}% LIQ`
+            : 'HOVER BARS TO INSPECT COHORT SURVIVAL'}
+        </span>
+        <span className="text-white">56 SOLANA POOLS</span>
+      </div>
+      <div className="relative flex-1 min-h-[220px]">
+        <canvas
+          ref={canvasRef}
+          aria-label="Interactive Solana long tail pool survival chart"
+          className="block w-full h-full cursor-crosshair"
+        />
+      </div>
+    </div>
   );
 }

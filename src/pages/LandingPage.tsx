@@ -77,9 +77,9 @@ export function LandingPage() {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reduced) return;
 
-    // Lenis smooth scroll wired directly to GSAP ticker & ScrollTrigger (motionsites.ai architecture)
+    // Lenis smooth scroll wired directly to GSAP ticker & ScrollTrigger
     const lenis = new Lenis({
-      duration: 1.2,
+      duration: 1.15,
       smoothWheel: true,
       easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
     });
@@ -94,80 +94,62 @@ export function LandingPage() {
     gsap.ticker.lagSmoothing(0);
 
     const ctx = gsap.context(() => {
-      // Staggered editorial hero entrance
       gsap.from('.hero-word', {
-        yPercent: 110,
+        yPercent: 105,
         opacity: 0,
-        duration: 1.05,
+        duration: 0.95,
         stagger: 0.08,
-        delay: 0.25,
+        delay: 0.15,
         ease: 'power3.out',
         clearProps: 'transform,opacity',
       });
 
       gsap.from('.hero-fade', {
-        y: 26,
+        y: 22,
         opacity: 0,
-        duration: 0.95,
-        stagger: 0.1,
-        delay: 0.45,
+        duration: 0.85,
+        stagger: 0.09,
+        delay: 0.3,
         ease: 'power3.out',
         clearProps: 'transform,opacity',
       });
 
-      gsap.from('.hero-orbit-cta', {
-        scale: 0,
-        rotate: -24,
+      gsap.from('.hero-panel-enter', {
+        y: 28,
+        scale: 0.97,
         opacity: 0,
         duration: 1.0,
-        delay: 0.65,
+        delay: 0.35,
         ease: 'power3.out',
         clearProps: 'transform,opacity',
       });
 
-      // Sticky Hero Viewport Compression on desktop (motionsites.ai Section 1 choreography)
+      // Sticky Hero Viewport Compression on desktop
       if (heroTriggerRef.current && heroFrameRef.current && window.innerWidth >= 1024) {
-        const heroTl = gsap.timeline({
+        gsap.to(heroFrameRef.current, {
+          scale: 0.91,
+          borderRadius: '28px',
+          ease: 'power2.out',
           scrollTrigger: {
             trigger: heroTriggerRef.current,
             start: 'top top',
             end: 'bottom bottom',
-            scrub: 0.6,
+            scrub: 0.5,
           },
         });
-
-        heroTl
-          .to(
-            '.hero-copy-block',
-            {
-              yPercent: -24,
-              opacity: 0.25,
-              ease: 'none',
-            },
-            0
-          )
-          .to(
-            heroFrameRef.current,
-            {
-              scale: 0.88,
-              borderRadius: '28px',
-              ease: 'power2.out',
-            },
-            0.2
-          );
       }
 
       // Staggered 3-step cards entrance
       if (stepsRef.current) {
         gsap.from('.step-card', {
-          y: 40,
+          y: 36,
           opacity: 0,
-          duration: 0.85,
+          duration: 0.8,
           stagger: 0.14,
           ease: 'power3.out',
           scrollTrigger: {
             trigger: stepsRef.current,
-            start: 'top 80%',
+            start: 'top 82%',
             once: true,
           },
         });
@@ -186,98 +168,104 @@ export function LandingPage() {
       <PreloaderSweep />
       <FixedTelemetryHud />
 
-      {/* CHAPTER 1: STICKY VIEWPORT-COMPRESSING HERO WITH REACTIVE VERTICAL SLAT CANVAS */}
-      <div ref={heroTriggerRef} className="relative lg:h-[165vh] bg-[#131209]">
+      {/* CHAPTER 1: CLEAN SPLIT EDITORIAL HERO + STICKY VIEWPORT COMPRESSION */}
+      <div ref={heroTriggerRef} className="relative lg:h-[145vh] bg-[#131209]">
         <div className="lg:sticky lg:top-0 lg:h-screen flex items-center justify-center overflow-hidden">
           <div
             ref={heroFrameRef}
-            className="relative w-full min-h-screen lg:h-full bg-[#000000] border border-[#272727] overflow-hidden flex flex-col justify-between pt-28 pb-10 px-4 md:px-10 will-change-transform"
+            className="relative w-full min-h-screen lg:h-full bg-[#000000] border border-[#272727] overflow-hidden flex flex-col justify-between pt-24 pb-8 px-4 md:px-10 will-change-transform"
           >
-            {/* Full-bleed reactive vertical-bar depth canvas */}
-            <div className="absolute inset-0 z-0 opacity-80">
-              <HeroDepthCanvas />
-            </div>
+            <div className="max-w-6xl mx-auto w-full flex-1 flex flex-col justify-center">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+                {/* Left Column: Razor-sharp pure black background behind all text */}
+                <div className="lg:col-span-6 space-y-6">
+                  <div className="hero-fade inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#181818] border border-[#272727]">
+                    <Database size={14} className="text-[#4ADE80]" />
+                    <span className="caption-5 font-mono text-[#9B9B9B]">
+                      POWERED BY COINGECKO ONCHAIN API &amp; SOLANA
+                    </span>
+                  </div>
 
-            {/* Foreground editorial content */}
-            <div className="relative z-10 max-w-6xl mx-auto w-full flex-1 flex flex-col justify-between">
-              <div className="max-w-[680px] hero-copy-block pt-4 md:pt-10">
-                <div className="hero-fade inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#181818]/90 backdrop-blur-md border border-[#272727] mb-6">
-                  <Database size={14} className="text-[#4ADE80]" />
-                  <span className="caption-4 font-mono text-[#9B9B9B]">
-                    SOLANA LONG TAIL QUANT ENGINE · COINGECKO ONCHAIN API
-                  </span>
+                  <h1 className="heading-1 hero-heading-gradient">
+                    <span className="block overflow-hidden pb-1">
+                      <span className="hero-word inline-block">Backtest Solana pools</span>
+                    </span>
+                    <span className="block overflow-hidden pb-1">
+                      <span className="hero-word inline-block">including the dead ones</span>
+                    </span>
+                  </h1>
+
+                  <p className="hero-fade body-3 text-[#B3B3B3] max-w-[540px]">
+                    Stop trusting strategies tested only on survivors. Graveyard replays real
+                    CoinGecko Solana pool history across living and drained markets, simulates
+                    concentrated LP fees against impermanent loss, and executes swaps through
+                    Jupiter.
+                  </p>
+
+                  <div className="hero-fade flex flex-wrap items-center gap-4 pt-1">
+                    <MagneticButton to="/app" variant="primary">
+                      <span>Open live terminal</span>
+                      <ArrowRight size={16} weight="bold" />
+                    </MagneticButton>
+                    <span className="caption-2 text-[#9B9B9B]">
+                      Free to run. No wallet or signup required.
+                    </span>
+                  </div>
                 </div>
 
-                <h1 className="heading-1 hero-heading-gradient mb-6">
-                  <span className="block overflow-hidden pb-1">
-                    <span className="hero-word inline-block">Backtest Solana pools</span>
-                  </span>
-                  <span className="block overflow-hidden pb-1">
-                    <span className="hero-word inline-block">including the dead ones</span>
-                  </span>
-                </h1>
+                {/* Right Column: Dedicated Framed Interactive Quant Canvas */}
+                <div className="hero-panel-enter lg:col-span-6">
+                  <div className="rounded-2xl bg-[#181818] border border-[#272727] p-2">
+                    <div className="rounded-lg bg-[#000000] border border-[#272727] p-5 flex flex-col justify-between min-h-[340px] md:min-h-[380px]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[#272727]">
+                        <span className="caption-3 font-mono text-white">
+                          SOLANA LONG TAIL SURVIVAL SCANNER
+                        </span>
+                        <div className="flex items-center gap-3 caption-5 font-mono text-[#9B9B9B]">
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-sm bg-[#4ADE80]" />
+                            Active
+                          </span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-sm bg-[#EF4444]" />
+                            Drained
+                          </span>
+                        </div>
+                      </div>
 
-                <p className="hero-fade body-3 text-[#9B9B9B] max-w-[580px] mb-8">
-                  Stop trusting strategies tested only on survivors. Graveyard replays real
-                  CoinGecko Solana pool history across living and drained markets, models
-                  concentrated LP fees against impermanent loss, and executes verified swaps through
-                  Jupiter.
-                </p>
-
-                <div className="hero-fade flex flex-wrap items-center gap-4">
-                  <MagneticButton to="/app" variant="primary">
-                    <span>Open live terminal</span>
-                    <ArrowRight size={16} weight="bold" />
-                  </MagneticButton>
-                  <span className="caption-2 text-[#9B9B9B]">
-                    Free to run. No wallet or signup required.
-                  </span>
+                      <div className="flex-1 pt-4">
+                        <HeroDepthCanvas />
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
+            </div>
 
-              {/* Bottom Editorial Spec Bar (motionsites.ai asymmetric 3-column hairline bar) */}
-              <div className="hero-fade mt-12 pt-6 border-t border-[#272727] flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-                <div className="hidden lg:flex items-center gap-3">
-                  <a
-                    href="#thesis"
-                    aria-label="Scroll to thesis"
-                    className="hero-orbit-cta w-12 h-12 rounded-full bg-[#181818]/90 border border-[#313131] hover:bg-white hover:text-black text-white flex items-center justify-center transition-colors duration-300 quant-transition"
-                  >
-                    <ArrowDown size={18} weight="bold" />
-                  </a>
-                  <span className="caption-4 font-mono text-[#9B9B9B] uppercase tracking-wider">
-                    Scroll to explore
-                  </span>
+            {/* Bottom 3-Column Spec Bar cleanly anchored above the fold */}
+            <div className="hero-fade max-w-6xl mx-auto w-full mt-8 pt-5 border-t border-[#272727] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <a
+                href="#thesis"
+                className="hidden lg:inline-flex items-center gap-2.5 text-[#9B9B9B] hover:text-white transition-colors duration-300"
+              >
+                <span className="w-9 h-9 rounded-full bg-[#181818] border border-[#313131] flex items-center justify-center">
+                  <ArrowDown size={15} weight="bold" />
+                </span>
+                <span className="caption-4 font-mono uppercase tracking-wider">Scroll to explore</span>
+              </a>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-6">
+                <div className="pl-3 border-l border-[#313131]">
+                  <p className="caption-5 font-mono uppercase text-[#9B9B9B]">Mode A</p>
+                  <p className="title-4 text-white">Strategy Backtester</p>
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 bg-[#000000]/80 backdrop-blur-md rounded-xl p-4 border border-[#272727]">
-                  <div className="pl-3 border-l border-[#313131]">
-                    <p className="caption-5 font-mono uppercase tracking-wider text-[#9B9B9B]">
-                      Mode A
-                    </p>
-                    <p className="title-4 text-white mt-0.5">Strategy Backtester</p>
-                    <p className="caption-5 text-[#9B9B9B] mt-0.5">
-                      Survivors vs full cohort delta
-                    </p>
-                  </div>
-                  <div className="pl-3 border-l border-[#313131]">
-                    <p className="caption-5 font-mono uppercase tracking-wider text-[#9B9B9B]">
-                      Mode B
-                    </p>
-                    <p className="title-4 text-white mt-0.5">LP Position Simulator</p>
-                    <p className="caption-5 text-[#9B9B9B] mt-0.5">
-                      Meteora, Raydium, Orca math
-                    </p>
-                  </div>
-                  <div className="pl-3 border-l border-[#313131]">
-                    <p className="caption-5 font-mono uppercase tracking-wider text-[#9B9B9B]">
-                      Execution
-                    </p>
-                    <p className="title-4 text-white mt-0.5">Jupiter &amp; Blinks</p>
-                    <p className="caption-5 text-[#9B9B9B] mt-0.5">
-                      Wallet swap &amp; X action links
-                    </p>
-                  </div>
+                <div className="pl-3 border-l border-[#313131]">
+                  <p className="caption-5 font-mono uppercase text-[#9B9B9B]">Mode B</p>
+                  <p className="title-4 text-white">LP Position Simulator</p>
+                </div>
+                <div className="pl-3 border-l border-[#313131]">
+                  <p className="caption-5 font-mono uppercase text-[#9B9B9B]">Execution</p>
+                  <p className="title-4 text-white">Jupiter &amp; Solana Blinks</p>
                 </div>
               </div>
             </div>
