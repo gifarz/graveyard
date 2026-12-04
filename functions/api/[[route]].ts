@@ -149,15 +149,24 @@ app.post('/backtest', async (c) => {
     const { source, windowLabel, pools } = await fetchLaunchCohort(c.env || {}, config.cohort);
 
     const qualified = pools.filter((p) => p.reserveUsd >= config.minLiquidityUsd);
-    // Keep a realistic, statistically meaningful sample (up to 28 pools on Analyst Pro, 6 on public)
-    const maxSample = cfg.hasKey ? 28 : 6;
+    // Stay strictly under Cloudflare's 50-subrequest budget per request:
+    // 4 Megafilter calls + (18 pools * 2 calls [OHLCV + TokenInfo]) = 40 subrequests total.
+    const maxSample = cfg.hasKey ? 18 : 6;
     const deadList = qualified.filter((p) => classifyOutcome(p, config.rugLiquidityFloorUsd) === 'DEAD');
     const survList = qualified.filter((p) => classifyOutcome(p, config.rugLiquidityFloorUsd) === 'SURVIVOR');
 
-    // Preserve natural mix while ensuring both dead and survivor pools are represented
-    const survTarget = Math.min(survList.length, Math.max(4, Math.floor(maxSample * 0.35)));
+    const survTarget = Math.min(survList.length, Math.max(4, Math.floor(maxSample * 0.45)));
     const deadTarget = Math.min(deadList.length, maxSample - survTarget);
-    const sample = [...deadList.slice(0, deadTarget), ...survList.slice(0, survTarget)];
+    const chosenDead = deadList.slice(0, deadTarget);
+    const chosenSurv = survList.slice(0, survTarget);
+
+    // Interleave survivors and dead pools so equity curve & sampling reflect mixed arrival order
+    const sample = [];
+    const maxLen = Math.max(chosenDead.length, chosenSurv.length);
+    for (let k = 0; k < maxLen; k++) {
+      if (k < chosenSurv.length) sample.push(chosenSurv[k]);
+      if (k < chosenDead.length) sample.push(chosenDead[k]);
+    }
 
     if (sample.length === 0) {
       return c.json(
@@ -170,46 +179,25 @@ app.post('/backtest', async (c) => {
     }
 
     const aggregate = config.timeframe === 'minute' ? 15 : 1;
-    const candleSeconds = config.timeframe === 'minute' ? 900 : 3600;
-    const limit = Math.min(100, config.maxHoldCandles + config.entryDelayHours + 6);
-    const batchSize = cfg.hasKey ? 7 : 2;
+    // Fetch 100 hourly candles (4.16 days) in 1 single request so entry is launch-anchored without needing fallback calls
+    const limit = config.timeframe === 'minute' ? 100 : 120;
+    const batchSize = cfg.hasKey ? 6 : 2;
 
     const trades = [];
     for (let i = 0; i < sample.length; i += batchSize) {
       const batch = sample.slice(i, i + batchSize);
       const settled = await Promise.allSettled(
         batch.map(async (pool) => {
-          // Anchor OHLCV to launch + entryDelay + maxHold window so dead pools are entered AT LAUNCH
-          let beforeTs: number | undefined;
-          if (pool.poolCreatedAt) {
-            const createdSec = Math.floor(Date.parse(pool.poolCreatedAt) / 1000);
-            if (Number.isFinite(createdSec)) {
-              const endOfWindow =
-                createdSec + (config.entryDelayHours + config.maxHoldCandles + 3) * candleSeconds;
-              beforeTs = Math.min(Math.floor(Date.now() / 1000), endOfWindow);
-            }
-          }
-
-          const [ohlcvPrimary, riskInfo] = await Promise.all([
-            fetchPoolOhlcv(c.env || {}, pool.address, config.timeframe, aggregate, limit, beforeTs),
+          const [ohlcvRes, riskInfo] = await Promise.all([
+            fetchPoolOhlcv(c.env || {}, pool.address, config.timeframe, aggregate, limit).catch(
+              () => ({ candles: [] })
+            ),
             cfg.hasKey && pool.baseTokenAddress
               ? fetchTokenRiskInfo(c.env || {}, pool.baseTokenAddress)
               : Promise.resolve(null),
           ]);
 
-          let candles = ohlcvPrimary.candles;
-          if (candles.length < 2 && beforeTs) {
-            const fallbackOhlcv = await fetchPoolOhlcv(
-              c.env || {},
-              pool.address,
-              config.timeframe,
-              aggregate,
-              limit
-            ).catch(() => ({ candles: [] }));
-            candles = fallbackOhlcv.candles;
-          }
-
-          return simulatePoolTrade(pool, candles, config, riskInfo || undefined);
+          return simulatePoolTrade(pool, ohlcvRes.candles, config, riskInfo || undefined);
         })
       );
 
