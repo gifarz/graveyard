@@ -1,16 +1,23 @@
 import { Hono } from 'hono';
 import { handle } from 'hono/cloudflare-pages';
 import { cors } from 'hono/cors';
-import type { BacktestConfig, LpSimConfig } from '../../src/types/quant';
+import type { BacktestConfig, CohortId, HeroCohortResponse, LpSimConfig } from '../../src/types/quant';
 import {
+  fetchLaunchCohort,
   fetchPoolOhlcv,
   fetchSolanaPoolDetail,
   fetchSolanaPools,
+  fetchTokenRiskInfo,
   resolveCoinGeckoConfig,
   searchSolanaPools,
   type EnvBindings,
 } from '../lib/coingecko';
-import { buildBacktestResult, runLpSimulation, simulatePoolTrade } from '../lib/quantEngine';
+import {
+  buildBacktestResult,
+  classifyOutcome,
+  runLpSimulation,
+  simulatePoolTrade,
+} from '../lib/quantEngine';
 
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
 
@@ -21,7 +28,8 @@ app.use(
   cors({
     origin: '*',
     allowMethods: ['GET', 'POST', 'OPTIONS'],
-    allowHeaders: ['Content-Type', 'Authorization', 'Accept-Encoding'],
+    allowHeaders: ['Content-Type', 'Authorization', 'Accept-Encoding', 'X-Action-Version', 'X-Blockchain-Ids'],
+    exposeHeaders: ['X-Action-Version', 'X-Blockchain-Ids'],
   })
 );
 
@@ -34,6 +42,56 @@ app.get('/health', (c) => {
     hasApiKey: Boolean((c.env?.COINGECKO_API_KEY || '').trim()),
     timestamp: new Date().toISOString(),
   });
+});
+
+/**
+ * Real Solana launch cohort feed for the landing page Hero Survival Scanner
+ * (eliminates decorative fake bars — 100% grounded in CoinGecko Onchain API).
+ */
+app.get('/hero-cohort', async (c) => {
+  try {
+    const { source, windowLabel, pools } = await fetchLaunchCohort(c.env || {}, 'launch_72h');
+    const slice = pools.slice(0, 48).map((p) => {
+      const status: 'SURVIVOR' | 'DECAYING' | 'DRAINED' =
+        p.reserveUsd >= 15000 && p.volume24hUsd >= 500
+          ? 'SURVIVOR'
+          : p.reserveUsd >= 3000
+            ? 'DECAYING'
+            : 'DRAINED';
+      return {
+        address: p.address,
+        symbol: p.baseTokenSymbol,
+        dex: p.dex,
+        reserveUsd: p.reserveUsd,
+        volume24hUsd: p.volume24hUsd,
+        ageHours: Math.round(p.ageHours || 72),
+        status,
+        gtUrl: p.gtUrl,
+      };
+    });
+
+    // Sort survivors left, decaying middle, drained right for instant visual storytelling
+    const order = { SURVIVOR: 0, DECAYING: 1, DRAINED: 2 };
+    slice.sort((a, b) => order[a.status] - order[b.status] || b.reserveUsd - a.reserveUsd);
+
+    const survivorCount = slice.filter((p) => p.status === 'SURVIVOR').length;
+    const drainedCount = slice.filter((p) => p.status === 'DRAINED').length;
+
+    const payload: HeroCohortResponse = {
+      dataSource: source,
+      windowLabel,
+      totalSampled: slice.length,
+      survivorCount,
+      drainedCount,
+      survivalRatePct: slice.length > 0 ? Math.round((survivorCount / slice.length) * 1000) / 10 : 0,
+      pools: slice,
+    };
+
+    return c.json(payload);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to load hero cohort';
+    return c.json({ error: message }, 502);
+  }
 });
 
 app.get('/pools', async (c) => {
@@ -57,34 +115,46 @@ app.get('/pools', async (c) => {
 app.post('/backtest', async (c) => {
   try {
     const body = (await c.req.json().catch(() => ({}))) as Partial<BacktestConfig>;
+    const validCohorts: CohortId[] = ['launch_48h', 'launch_72h', 'launch_7d', 'graduated_dex'];
+    const cohort: CohortId = validCohorts.includes(body.cohort as CohortId)
+      ? (body.cohort as CohortId)
+      : 'launch_72h';
+
     const config: BacktestConfig = {
-      cohort: body.cohort || 'mixed',
-      minLiquidityUsd: Math.max(0, Number(body.minLiquidityUsd ?? 1000)),
-      takeProfitPct: Math.max(5, Math.min(1000, Number(body.takeProfitPct ?? 45))),
-      stopLossPct: Math.max(5, Math.min(95, Number(body.stopLossPct ?? 25))),
-      rugLiquidityFloorUsd: Math.max(500, Number(body.rugLiquidityFloorUsd ?? 8000)),
+      cohort,
+      entryDelayHours: Math.max(0, Math.min(24, Number(body.entryDelayHours ?? 1))),
+      minLiquidityUsd: Math.max(0, Number(body.minLiquidityUsd ?? 0)),
+      takeProfitPct: Math.max(5, Math.min(1000, Number(body.takeProfitPct ?? 50))),
+      stopLossPct: Math.max(5, Math.min(95, Number(body.stopLossPct ?? 30))),
+      rugLiquidityFloorUsd: Math.max(500, Number(body.rugLiquidityFloorUsd ?? 10000)),
       maxHoldCandles: Math.max(4, Math.min(72, Number(body.maxHoldCandles ?? 24))),
       positionSizeUsd: Math.max(50, Number(body.positionSizeUsd ?? 1000)),
       timeframe: body.timeframe === 'minute' ? 'minute' : 'hour',
+      maxTop10HolderPct:
+        body.maxTop10HolderPct !== null && body.maxTop10HolderPct !== undefined && Number(body.maxTop10HolderPct) > 0
+          ? Number(body.maxTop10HolderPct)
+          : null,
+      skipMintAuthority: Boolean(body.skipMintAuthority),
+      skipFreezeAuthority: Boolean(body.skipFreezeAuthority),
+      minGtScore:
+        body.minGtScore !== null && body.minGtScore !== undefined && Number(body.minGtScore) > 0
+          ? Number(body.minGtScore)
+          : null,
     };
 
-    const fetchMode =
-      config.cohort === 'new_launches'
-        ? 'new'
-        : config.cohort === 'trending'
-          ? 'trending'
-          : 'mixed';
-
-    const { source, pools } = await fetchSolanaPools(c.env || {}, fetchMode);
-
     const cfg = resolveCoinGeckoConfig(c.env || {});
-    const maxSample = cfg.hasKey ? 10 : 5;
-    const batchSize = cfg.hasKey ? 4 : 2;
+    const { source, windowLabel, pools } = await fetchLaunchCohort(c.env || {}, config.cohort);
 
     const qualified = pools.filter((p) => p.reserveUsd >= config.minLiquidityUsd);
-    const deadOrDying = qualified.filter((p) => p.status !== 'active').slice(0, Math.ceil(maxSample / 2));
-    const active = qualified.filter((p) => p.status === 'active').slice(0, maxSample - deadOrDying.length);
-    const sample = [...active, ...deadOrDying].slice(0, maxSample);
+    // Keep a realistic, statistically meaningful sample (up to 28 pools on Analyst Pro, 6 on public)
+    const maxSample = cfg.hasKey ? 28 : 6;
+    const deadList = qualified.filter((p) => classifyOutcome(p, config.rugLiquidityFloorUsd) === 'DEAD');
+    const survList = qualified.filter((p) => classifyOutcome(p, config.rugLiquidityFloorUsd) === 'SURVIVOR');
+
+    // Preserve natural mix while ensuring both dead and survivor pools are represented
+    const survTarget = Math.min(survList.length, Math.max(4, Math.floor(maxSample * 0.35)));
+    const deadTarget = Math.min(deadList.length, maxSample - survTarget);
+    const sample = [...deadList.slice(0, deadTarget), ...survList.slice(0, survTarget)];
 
     if (sample.length === 0) {
       return c.json(
@@ -97,21 +167,34 @@ app.post('/backtest', async (c) => {
     }
 
     const aggregate = config.timeframe === 'minute' ? 15 : 1;
-    const limit = Math.min(100, config.maxHoldCandles + 6);
+    const candleSeconds = config.timeframe === 'minute' ? 900 : 3600;
+    const limit = Math.min(100, config.maxHoldCandles + config.entryDelayHours + 6);
+    const batchSize = cfg.hasKey ? 7 : 2;
 
     const trades = [];
     for (let i = 0; i < sample.length; i += batchSize) {
       const batch = sample.slice(i, i + batchSize);
       const settled = await Promise.allSettled(
         batch.map(async (pool) => {
-          const { candles } = await fetchPoolOhlcv(
-            c.env || {},
-            pool.address,
-            config.timeframe,
-            aggregate,
-            limit
-          );
-          return simulatePoolTrade(pool, candles, config);
+          // Anchor OHLCV to launch + entryDelay + maxHold window so dead pools are entered AT LAUNCH
+          let beforeTs: number | undefined;
+          if (pool.poolCreatedAt) {
+            const createdSec = Math.floor(Date.parse(pool.poolCreatedAt) / 1000);
+            if (Number.isFinite(createdSec)) {
+              const endOfWindow =
+                createdSec + (config.entryDelayHours + config.maxHoldCandles + 3) * candleSeconds;
+              beforeTs = Math.min(Math.floor(Date.now() / 1000), endOfWindow);
+            }
+          }
+
+          const [ohlcvRes, riskInfo] = await Promise.all([
+            fetchPoolOhlcv(c.env || {}, pool.address, config.timeframe, aggregate, limit, beforeTs),
+            cfg.hasKey && pool.baseTokenAddress
+              ? fetchTokenRiskInfo(c.env || {}, pool.baseTokenAddress)
+              : Promise.resolve(null),
+          ]);
+
+          return simulatePoolTrade(pool, ohlcvRes.candles, config, riskInfo || undefined);
         })
       );
 
@@ -129,7 +212,7 @@ app.post('/backtest', async (c) => {
       );
     }
 
-    const result = buildBacktestResult(source, pools.length, trades, config);
+    const result = buildBacktestResult(source, windowLabel, pools.length, trades, config);
     return c.json(result);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Backtest execution failed';
@@ -174,12 +257,11 @@ app.post('/lp-simulate', async (c) => {
   }
 });
 
-// Jupiter v6 Quote proxy for 1-click swap execution inside Graveyard
 app.get('/jupiter/quote', async (c) => {
   try {
     const inputMint = c.req.query('inputMint') || SOL_MINT;
     const outputMint = c.req.query('outputMint') || '';
-    const amountLamports = c.req.query('amount') || '100000000'; // default 0.1 SOL
+    const amountLamports = c.req.query('amount') || '100000000';
 
     if (!outputMint) {
       return c.json({ error: 'outputMint is required.' }, 400);
@@ -250,7 +332,7 @@ app.post('/jupiter/swap', async (c) => {
   }
 });
 
-// Solana Actions / Blinks spec endpoint so backtested tokens & LP pools can be shared on X
+// Solana Actions / Blinks spec endpoint with required CORS/Actions headers
 app.get('/actions/swap', async (c) => {
   const token = (c.req.query('token') || SOL_MINT).trim();
   const symbol = (c.req.query('symbol') || 'SOL').trim();

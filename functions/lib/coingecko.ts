@@ -1,4 +1,4 @@
-import type { OhlcvCandle, PoolStatus, PoolSummary } from '../../src/types/quant';
+import type { CohortId, OhlcvCandle, PoolStatus, PoolSummary, TokenRiskInfo } from '../../src/types/quant';
 
 export interface EnvBindings {
   COINGECKO_API_KEY?: string;
@@ -107,8 +107,6 @@ async function fetchJsonCached<T>(
   let res = await attemptFetch(primaryUrl, cfg.headers);
   let resolvedSource: DataSourceKind = cfg.source;
 
-  // Auto-fallback: if a CoinGecko Demo key was supplied while tier defaulted to 'analyst',
-  // pro-api.coingecko.com returns 400/401 — seamlessly retry against api.coingecko.com Demo endpoint.
   if (!res.ok && cfg.source === 'coingecko-pro' && (res.status === 400 || res.status === 401)) {
     const demoUrl = `https://api.coingecko.com/api/v3/onchain${pathWithQuery}`;
     const demoHeaders: Record<string, string> = {
@@ -147,9 +145,7 @@ async function fetchJsonCached<T>(
   }
 
   if (res.status === 429) {
-    throw new Error(
-      'CoinGecko API rate limit reached momentarily. Please wait a few seconds and retry.'
-    );
+    throw new Error('CoinGecko API rate limit reached momentarily. Please wait a few seconds and retry.');
   }
 
   throw new Error(`CoinGecko API returned HTTP ${res.status}. Please retry in a moment.`);
@@ -205,6 +201,23 @@ interface RawOhlcvResponse {
   };
 }
 
+interface RawTokenInfoResponse {
+  data?: {
+    attributes?: {
+      gt_score?: number | null;
+      holders?: {
+        count?: number | null;
+        distribution_percentage?: {
+          top_10?: string | number | null;
+        };
+      };
+      mint_authority?: string | null;
+      freeze_authority?: string | null;
+      developer_holding_percentage?: string | number | null;
+    };
+  };
+}
+
 function buildTokenImageMap(included?: RawIncludedToken[]): Map<string, string> {
   const map = new Map<string, string>();
   if (!Array.isArray(included)) return map;
@@ -230,7 +243,7 @@ function parseAddressFromRelId(relId?: string): string {
 }
 
 function classifyPoolStatus(reserveUsd: number, priceChange24h: number, volume24hUsd: number): PoolStatus {
-  if (reserveUsd < 5000 || (priceChange24h <= -70 && volume24hUsd < 2500)) {
+  if (reserveUsd < 5000 || volume24hUsd < 500 || (priceChange24h <= -70 && volume24hUsd < 2500)) {
     return 'dead';
   }
   if (reserveUsd < 25000 || priceChange24h <= -38) {
@@ -290,6 +303,116 @@ function normalizePool(raw: RawPoolResource, tokenImages: Map<string, string>): 
     status: classifyPoolStatus(reserveUsd, priceChange24h, volume24hUsd),
     gtUrl: `https://www.geckoterminal.com/solana/pools/${address}`,
   };
+}
+
+/**
+ * Fetch genuinely launch-anchored historical Solana cohorts via CoinGecko Pro Megafilter
+ * (`pool_created_hour_min` / `pool_created_hour_max` + `sort=pool_created_at_desc`).
+ * Samples both chronological launches (which include real drained/dead pools) AND
+ * same-window active survivors so the Survivorship Bias Delta is grounded in real history.
+ */
+export async function fetchLaunchCohort(
+  env: EnvBindings,
+  cohort: CohortId
+): Promise<{ source: DataSourceKind; windowLabel: string; pools: PoolSummary[] }> {
+  const cfg = resolveCoinGeckoConfig(env);
+
+  const windowSpec: Record<
+    CohortId,
+    { label: string; slices: Array<[number, number]>; dexes?: string }
+  > = {
+    launch_48h: {
+      label: 'Pools launched 36h–72h ago (all Solana venues)',
+      slices: [
+        [36, 48],
+        [48, 60],
+        [60, 72],
+      ],
+    },
+    launch_72h: {
+      label: 'Pools launched 48h–120h ago (all Solana venues)',
+      slices: [
+        [48, 72],
+        [72, 96],
+        [96, 120],
+      ],
+    },
+    launch_7d: {
+      label: 'Pools launched 4d–7d ago (all Solana venues)',
+      slices: [
+        [96, 120],
+        [120, 144],
+        [144, 168],
+      ],
+    },
+    graduated_dex: {
+      label: 'Graduated DEX pools launched 48h–120h ago (PumpSwap, Raydium, Meteora, Orca)',
+      slices: [
+        [48, 72],
+        [72, 96],
+        [96, 120],
+      ],
+      dexes: 'pumpswap,raydium,raydium-clmm,meteora,meteora-damm-v2,orca',
+    },
+  };
+
+  const spec = windowSpec[cohort] || windowSpec.launch_72h;
+
+  // Fallback when running without Pro key (public GeckoTerminal doesn't expose /pools/megafilter)
+  if (cfg.source !== 'coingecko-pro') {
+    const fallback = await fetchSolanaPools(env, 'mixed');
+    return {
+      source: fallback.source,
+      windowLabel: `${spec.label} (public feed fallback)`,
+      pools: fallback.pools,
+    };
+  }
+
+  const dexParam = spec.dexes ? `&dexes=${spec.dexes}` : '';
+  const minH = spec.slices[0][0];
+  const maxH = spec.slices[spec.slices.length - 1][1];
+
+  // 1) Unbiased chronological slices (mostly dead/decayed + organic survivors)
+  // 2) Same-window trending survivors (so we have enough active survivors in the same cohort to compare!)
+  const queries = [
+    ...spec.slices.map(
+      ([a, b]) =>
+        `/pools/megafilter?networks=solana${dexParam}&pool_created_hour_min=${a}&pool_created_hour_max=${b}&sort=pool_created_at_desc&include=base_token&page=1`
+    ),
+    `/pools/megafilter?networks=solana${dexParam}&pool_created_hour_min=${minH}&pool_created_hour_max=${maxH}&sort=h6_trending&include=base_token&page=1`,
+  ];
+
+  const settled = await Promise.allSettled(
+    queries.map((q) => fetchJsonCached<RawPoolsResponse>(cfg, q, 300))
+  );
+
+  const tokenImages = new Map<string, string>();
+  const rawList: RawPoolResource[] = [];
+  let resolvedSource: DataSourceKind = cfg.source;
+
+  for (const s of settled) {
+    if (s.status === 'fulfilled') {
+      resolvedSource = s.value.source;
+      for (const [k, v] of buildTokenImageMap(s.value.data.included)) {
+        tokenImages.set(k, v);
+      }
+      if (Array.isArray(s.value.data.data)) {
+        rawList.push(...s.value.data.data);
+      }
+    }
+  }
+
+  const seen = new Set<string>();
+  const pools: PoolSummary[] = [];
+  for (const raw of rawList) {
+    const p = normalizePool(raw, tokenImages);
+    if (p.address && !seen.has(p.address)) {
+      seen.add(p.address);
+      pools.push(p);
+    }
+  }
+
+  return { source: resolvedSource, windowLabel: spec.label, pools };
 }
 
 export async function fetchSolanaPools(
@@ -386,11 +509,13 @@ export async function fetchPoolOhlcv(
   poolAddress: string,
   timeframe: 'day' | 'hour' | 'minute',
   aggregate: number,
-  limit: number
+  limit: number,
+  beforeTimestamp?: number
 ): Promise<{ source: DataSourceKind; candles: OhlcvCandle[] }> {
   const cfg = resolveCoinGeckoConfig(env);
-  const ttl = cfg.hasKey ? 300 : 900;
-  const path = `/networks/solana/pools/${encodeURIComponent(poolAddress)}/ohlcv/${timeframe}?aggregate=${aggregate}&limit=${limit}&currency=usd`;
+  const ttl = cfg.hasKey ? 600 : 900;
+  const beforeParam = beforeTimestamp ? `&before_timestamp=${Math.floor(beforeTimestamp)}` : '';
+  const path = `/networks/solana/pools/${encodeURIComponent(poolAddress)}/ohlcv/${timeframe}?aggregate=${aggregate}&limit=${limit}${beforeParam}&include_empty_intervals=true&currency=usd`;
   const res = await fetchJsonCached<RawOhlcvResponse>(cfg, path, ttl);
   const list = res.data.data?.attributes?.ohlcv_list || [];
   const sorted = [...list].sort((a, b) => a[0] - b[0]);
@@ -398,4 +523,42 @@ export async function fetchPoolOhlcv(
     source: res.source,
     candles: sorted,
   };
+}
+
+export async function fetchTokenRiskInfo(
+  env: EnvBindings,
+  tokenAddress: string
+): Promise<TokenRiskInfo | null> {
+  if (!tokenAddress) return null;
+  const cfg = resolveCoinGeckoConfig(env);
+  try {
+    const path = `/networks/solana/tokens/${encodeURIComponent(tokenAddress)}/info`;
+    const res = await fetchJsonCached<RawTokenInfoResponse>(cfg, path, 900);
+    const attr = res.data.data?.attributes;
+    if (!attr) return null;
+
+    const top10Raw = attr.holders?.distribution_percentage?.top_10;
+    const top10 = top10Raw !== undefined && top10Raw !== null ? Number(top10Raw) : null;
+    const devRaw = attr.developer_holding_percentage;
+    const dev = devRaw !== undefined && devRaw !== null ? Number(devRaw) : null;
+
+    const parseAuth = (val?: string | null): boolean | null => {
+      if (!val) return null;
+      const v = val.toLowerCase();
+      if (v === 'no' || v === 'false' || v === 'none') return false;
+      if (v === 'yes' || v === 'true' || v.length > 10) return true;
+      return null;
+    };
+
+    return {
+      gtScore: typeof attr.gt_score === 'number' ? Math.round(attr.gt_score * 10) / 10 : null,
+      holdersCount: typeof attr.holders?.count === 'number' ? attr.holders.count : null,
+      top10HolderPct: top10 !== null && Number.isFinite(top10) ? Math.round(top10 * 10) / 10 : null,
+      mintAuthority: parseAuth(attr.mint_authority),
+      freezeAuthority: parseAuth(attr.freeze_authority),
+      devHoldingPct: dev !== null && Number.isFinite(dev) ? Math.round(dev * 10) / 10 : null,
+    };
+  } catch {
+    return null;
+  }
 }

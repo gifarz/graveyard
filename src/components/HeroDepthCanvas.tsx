@@ -1,25 +1,49 @@
 import { useEffect, useRef, useState } from 'react';
+import type { HeroCohortPool, HeroCohortResponse } from '../types/quant';
+import { CoinGeckoBadge } from './CoinGeckoBadge';
 
 interface HeroDepthCanvasProps {
   className?: string;
 }
 
+function formatReserve(usd: number): string {
+  if (usd >= 1_000_000) return `$${(usd / 1_000_000).toFixed(2)}M`;
+  if (usd >= 1_000) return `$${(usd / 1_000).toFixed(1)}K`;
+  return `$${usd.toFixed(0)}`;
+}
+
 /**
- * Framed interactive vertical-slat survival & liquidity depth canvas.
- * Lives cleanly inside the right-hand hero quant stage (never behind body copy),
- * responds smoothly to cursor hover with live bar inspection, and pauses when offscreen.
+ * Real-data vertical-slat survival scanner powered live by /api/hero-cohort
+ * (CoinGecko Pro Megafilter 48h-120h Solana launch cohort). Zero fabricated bars.
  */
 export function HeroDepthCanvas({ className = '' }: HeroDepthCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [hoveredInfo, setHoveredInfo] = useState<{
-    index: number;
-    status: 'SURVIVOR' | 'DECAYING' | 'DRAINED';
-    retentionPct: number;
-  } | null>(null);
+  const [cohort, setCohort] = useState<HeroCohortResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [hoveredPool, setHoveredPool] = useState<HeroCohortPool | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/hero-cohort')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: HeroCohortResponse | null) => {
+        if (!cancelled && data && Array.isArray(data.pools) && data.pools.length > 0) {
+          setCohort(data);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || !cohort || cohort.pools.length === 0) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
@@ -27,29 +51,22 @@ export function HeroDepthCanvas({ className = '' }: HeroDepthCanvasProps) {
     let rafId = 0;
     let isVisible = true;
     const startTime = performance.now();
-
     const mouse = { x: -9999, targetX: -9999, active: false };
 
-    const BAR_COUNT = 56;
-    const bars = Array.from({ length: BAR_COUNT }, (_, i) => {
-      const s = Math.sin((i + 1) * 19.371) * 43758.5453;
-      const frac = s - Math.floor(s);
-      const norm = i / BAR_COUNT;
-      const isSurvivor = norm < 0.2 || (i % 9 === 0 && frac > 0.48);
-      const isDead = norm > 0.56 && !isSurvivor;
-      const baseH = isSurvivor
-        ? 0.45 + frac * 0.42
-        : isDead
-          ? 0.06 + frac * 0.14
-          : 0.18 + frac * 0.28;
+    const pools = cohort.pools;
+    // Log-scale liquidity height so both $2M survivors and $500 drained pools are legible
+    const maxLog = Math.max(
+      1,
+      ...pools.map((p) => Math.log10(Math.max(10, p.reserveUsd)))
+    );
+
+    const bars = pools.map((p, i) => {
+      const logNorm = Math.log10(Math.max(10, p.reserveUsd)) / maxLog;
+      const baseH = Math.max(0.05, Math.min(0.92, logNorm));
       return {
-        isSurvivor,
-        isDead,
+        pool: p,
         baseH,
-        retentionPct: Math.round(baseH * 100),
-        phase: frac * Math.PI * 2,
-        speed: 0.0009 + frac * 0.0008,
-        delay: i * 12,
+        delay: i * 14,
       };
     });
 
@@ -67,21 +84,17 @@ export function HeroDepthCanvas({ className = '' }: HeroDepthCanvasProps) {
       mouse.targetX = localX;
       mouse.active = true;
 
-      const idx = Math.min(BAR_COUNT - 1, Math.max(0, Math.floor((localX / rect.width) * BAR_COUNT)));
-      const b = bars[idx];
-      if (b) {
-        setHoveredInfo({
-          index: idx + 1,
-          status: b.isSurvivor ? 'SURVIVOR' : b.isDead ? 'DRAINED' : 'DECAYING',
-          retentionPct: b.retentionPct,
-        });
-      }
+      const idx = Math.min(
+        bars.length - 1,
+        Math.max(0, Math.floor((localX / rect.width) * bars.length))
+      );
+      setHoveredPool(bars[idx]?.pool || null);
     };
 
     const onPointerLeave = () => {
       mouse.active = false;
       mouse.targetX = -9999;
-      setHoveredInfo(null);
+      setHoveredPool(null);
     };
 
     resize();
@@ -104,10 +117,9 @@ export function HeroDepthCanvas({ className = '' }: HeroDepthCanvasProps) {
         const h = rect.height;
         const elapsed = now - startTime;
 
-        mouse.x += (mouse.targetX - mouse.x) * 0.18;
+        mouse.x += (mouse.targetX - mouse.x) * 0.2;
         ctx.clearRect(0, 0, w, h);
 
-        // Crisp subtle horizontal gridlines
         ctx.strokeStyle = '#272727';
         ctx.lineWidth = 1;
         for (let g = 1; g <= 3; g++) {
@@ -118,50 +130,47 @@ export function HeroDepthCanvas({ className = '' }: HeroDepthCanvasProps) {
           ctx.stroke();
         }
 
-        const step = w / BAR_COUNT;
-        const baseBarW = Math.max(3, step * 0.48);
+        const step = w / bars.length;
+        const barW = Math.max(3, step * 0.52);
 
-        for (let i = 0; i < BAR_COUNT; i++) {
+        for (let i = 0; i < bars.length; i++) {
           const b = bars[i];
           const progress = reducedMotion
             ? 1
-            : Math.min(1, Math.max(0, (elapsed - b.delay) / 950));
+            : Math.min(1, Math.max(0, (elapsed - b.delay) / 850));
           const eased = 1 - Math.pow(1 - progress, 4);
 
           const xCenter = i * step + step * 0.5;
           let boost = 0;
           if (!reducedMotion && mouse.active) {
             const dist = Math.abs(xCenter - mouse.x);
-            if (dist < 75) {
-              boost = Math.pow(1 - dist / 75, 2) * 0.16;
+            if (dist < 64) {
+              boost = Math.pow(1 - dist / 64, 2) * 0.1;
             }
           }
 
-          const wave = reducedMotion ? 0 : Math.sin(now * b.speed + b.phase) * 0.025;
-          const normH = Math.max(0.04, Math.min(0.92, (b.baseH + wave + boost) * eased));
-          const barH = normH * (h - 20);
-          const x = xCenter - baseBarW * 0.5;
+          const normH = Math.max(0.04, Math.min(0.95, (b.baseH + boost) * eased));
+          const barH = normH * (h - 16);
+          const x = xCenter - barW * 0.5;
           const y = h - barH - 4;
 
-          if (boost > 0.06) {
-            ctx.fillStyle = b.isDead ? '#EF4444' : '#4ADE80';
-          } else if (b.isSurvivor) {
-            ctx.fillStyle = i < 6 ? '#FFFFFF' : '#4ADE80';
-          } else if (b.isDead) {
+          const isSurv = b.pool.status === 'SURVIVOR';
+          const isDead = b.pool.status === 'DRAINED';
+
+          if (boost > 0.05) {
+            ctx.fillStyle = isDead ? '#EF4444' : '#4ADE80';
+          } else if (isSurv) {
+            ctx.fillStyle = '#4ADE80';
+          } else if (isDead) {
             ctx.fillStyle = '#7F1D1D';
           } else {
-            ctx.fillStyle = '#313131';
+            ctx.fillStyle = '#52525B';
           }
 
-          ctx.fillRect(x, y, baseBarW, barH);
+          ctx.fillRect(x, y, barW, barH);
 
-          // Crisp top cap
-          ctx.fillStyle = b.isDead
-            ? '#EF4444'
-            : b.isSurvivor
-              ? '#FFFFFF'
-              : '#71717A';
-          ctx.fillRect(x, y, baseBarW, 2);
+          ctx.fillStyle = isDead ? '#EF4444' : isSurv ? '#FFFFFF' : '#A1A1AA';
+          ctx.fillRect(x, y, barW, 2);
         }
       }
 
@@ -179,25 +188,42 @@ export function HeroDepthCanvas({ className = '' }: HeroDepthCanvasProps) {
       canvas.removeEventListener('pointerleave', onPointerLeave);
       observer.disconnect();
     };
-  }, []);
+  }, [cohort]);
 
   return (
     <div className={`relative w-full h-full flex flex-col ${className}`}>
-      <div className="flex items-center justify-between gap-2 mb-3 caption-5 font-mono text-[#9B9B9B]">
-        <span>
-          {hoveredInfo
-            ? `POOL #${String(hoveredInfo.index).padStart(2, '0')} · ${hoveredInfo.status} · ${hoveredInfo.retentionPct}% LIQ`
-            : 'HOVER BARS TO INSPECT COHORT SURVIVAL'}
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3 caption-5 font-mono text-[#9B9B9B]">
+        <span className="truncate">
+          {hoveredPool
+            ? `${hoveredPool.symbol} (${hoveredPool.dex.toUpperCase()}) · ${hoveredPool.status} · ${formatReserve(hoveredPool.reserveUsd)} LIQ`
+            : cohort
+              ? `${cohort.survivalRatePct}% SURVIVED · ${cohort.drainedCount} DRAINED OF ${cohort.totalSampled} REAL POOLS`
+              : 'LOADING LIVE 48H–120H SOLANA LAUNCH COHORT...'}
         </span>
-        <span className="text-white">56 SOLANA POOLS</span>
+        <CoinGeckoBadge compact />
       </div>
-      <div className="relative flex-1 min-h-[220px]">
-        <canvas
-          ref={canvasRef}
-          aria-label="Interactive Solana long tail pool survival chart"
-          className="block w-full h-full cursor-crosshair"
-        />
+
+      <div className="relative flex-1 min-h-[210px]">
+        {loading ? (
+          <div className="w-full h-full rounded-lg bg-[#181818] animate-pulse" />
+        ) : cohort ? (
+          <canvas
+            ref={canvasRef}
+            aria-label="Live Solana 48h to 120h launch cohort liquidity survival chart"
+            className="block w-full h-full cursor-crosshair"
+          />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center caption-4 font-mono text-[#9B9B9B]">
+            Open the terminal to replay live CoinGecko cohorts.
+          </div>
+        )}
       </div>
+
+      {cohort && (
+        <p className="mt-2 caption-5 font-mono text-[#9B9B9B]">
+          Live sample: {cohort.windowLabel} (log liquidity scale)
+        </p>
+      )}
     </div>
   );
 }

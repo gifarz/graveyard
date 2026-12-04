@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { VersionedTransaction } from '@solana/web3.js';
 import {
   ArrowUpRight,
   Check,
@@ -9,7 +10,7 @@ import {
   X,
 } from '@phosphor-icons/react';
 import type { JupiterQuoteSummary } from '../types/quant';
-import { buildBlinkUrl, detectSolanaProvider, shortenAddress } from '../lib/solanaWallet';
+import { buildBlinkUrl, detectSolanaProvider } from '../lib/solanaWallet';
 import { TokenAvatar } from './TokenAvatar';
 
 export interface SwapTarget {
@@ -26,6 +27,15 @@ interface JupiterSwapDrawerProps {
   onClose: () => void;
 }
 
+function base64ToUint8Array(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
 export function JupiterSwapDrawer({
   target,
   walletAddress,
@@ -37,6 +47,7 @@ export function JupiterSwapDrawer({
   const [loadingQuote, setLoadingQuote] = useState(false);
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const [txStatus, setTxStatus] = useState<string | null>(null);
+  const [txSignature, setTxSignature] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [copiedBlink, setCopiedBlink] = useState(false);
 
@@ -51,6 +62,7 @@ export function JupiterSwapDrawer({
       setLoadingQuote(true);
       setQuoteError(null);
       setTxStatus(null);
+      setTxSignature(null);
 
       try {
         const lamports = Math.floor(parsed * 1_000_000_000);
@@ -101,14 +113,15 @@ export function JupiterSwapDrawer({
     const detected = detectSolanaProvider();
     if (!detected?.provider.signAndSendTransaction) {
       setQuoteError(
-        'No compatible Solana wallet extension detected. Install Phantom or Solflare, or open the Blink link.'
+        'No compatible Solana wallet extension detected. Install Phantom, Solflare, or Backpack.'
       );
       return;
     }
 
     setSubmitting(true);
     setQuoteError(null);
-    setTxStatus('Building Jupiter swap transaction...');
+    setTxSignature(null);
+    setTxStatus('Building VersionedTransaction via Jupiter v1...');
 
     try {
       const swapRes = await fetch('/api/jupiter/swap', {
@@ -119,21 +132,27 @@ export function JupiterSwapDrawer({
           userPublicKey: walletAddress,
         }),
       });
-      const swapJson = await swapRes.json();
+      const swapJson = (await swapRes.json()) as { swapTransaction?: string; error?: string };
       if (!swapRes.ok || !swapJson.swapTransaction) {
         throw new Error(swapJson.error || 'Failed to build Jupiter swap transaction.');
       }
 
-      setTxStatus('Approve the swap transaction inside your Solana wallet.');
+      // Real in-app Solana VersionedTransaction deserialization & wallet signing
+      const txBytes = base64ToUint8Array(swapJson.swapTransaction);
+      const versionedTx = VersionedTransaction.deserialize(txBytes);
 
-      // Open Jupiter swap page fallback if wallet requires VersionedTransaction object
-      const jupFallback = `https://jup.ag/swap/SOL-${target.tokenMint}`;
-      window.open(jupFallback, '_blank', 'noopener,noreferrer');
-      setTxStatus(
-        `Transaction built for ${shortenAddress(walletAddress)}. Opened Jupiter routing confirmation in a new tab.`
-      );
+      setTxStatus(`Awaiting signature in ${detected.name}...`);
+      const sent = await detected.provider.signAndSendTransaction(versionedTx);
+      const sig = typeof sent === 'string' ? sent : sent?.signature;
+
+      if (!sig) {
+        throw new Error('Wallet did not return a transaction signature.');
+      }
+
+      setTxSignature(sig);
+      setTxStatus('Swap transaction broadcast to Solana Mainnet.');
     } catch (err) {
-      setQuoteError(err instanceof Error ? err.message : 'Swap execution failed.');
+      setQuoteError(err instanceof Error ? err.message : 'Swap signing was cancelled or failed.');
       setTxStatus(null);
     } finally {
       setSubmitting(false);
@@ -239,8 +258,19 @@ export function JupiterSwapDrawer({
           </div>
 
           {txStatus && (
-            <div className="rounded-lg bg-[#000000] border border-[#313131] p-3 caption-2 text-[#4ADE80]">
-              {txStatus}
+            <div className="rounded-lg bg-[#000000] border border-[#313131] p-3 space-y-2">
+              <p className="caption-2 text-[#4ADE80]">{txStatus}</p>
+              {txSignature && (
+                <a
+                  href={`https://solscan.io/tx/${txSignature}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 caption-4 font-mono text-white underline underline-offset-4 hover:text-[#4ADE80]"
+                >
+                  <span>View transaction on Solscan</span>
+                  <ArrowUpRight size={13} />
+                </a>
+              )}
             </div>
           )}
 
@@ -269,7 +299,7 @@ export function JupiterSwapDrawer({
                 rel="noreferrer"
                 className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-[#1F1F1F] border border-[#313131] text-white button-sm hover:bg-[#272727]"
               >
-                <span>Preview</span>
+                <span>dial.to</span>
                 <ArrowUpRight size={14} />
               </a>
             </div>
@@ -294,7 +324,7 @@ export function JupiterSwapDrawer({
               className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-white text-black button-md hover:bg-[#e5e5e5] disabled:opacity-50 cursor-pointer"
             >
               <Swap size={18} />
-              <span>{submitting ? 'Preparing swap...' : `Swap ${solAmount} SOL via Jupiter`}</span>
+              <span>{submitting ? 'Signing in wallet...' : `Sign & Swap ${solAmount} SOL`}</span>
             </button>
           )}
         </div>

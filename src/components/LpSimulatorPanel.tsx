@@ -7,6 +7,7 @@ import {
   Swap,
 } from '@phosphor-icons/react';
 import type { LpSimConfig, LpSimResult, PoolSummary } from '../types/quant';
+import { CoinGeckoBadge } from './CoinGeckoBadge';
 import { LpComparisonChart } from './LpComparisonChart';
 import type { SwapTarget } from './JupiterSwapDrawer';
 import { TokenAvatar } from './TokenAvatar';
@@ -406,8 +407,16 @@ export function LpSimulatorPanel({ onOpenSwap }: LpSimulatorPanelProps) {
               </div>
             </div>
 
-            {/* LP vs HODL Chart */}
-            <LpComparisonChart data={result.series} />
+            {/* LP vs HODL Chart with CoinGecko attribution */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between px-1">
+                <span className="caption-4 font-mono text-[#9B9B9B]">
+                  CONCENTRATED LP + FEES VS HODL ({result.config.lookbackDays}D REAL OHLCV)
+                </span>
+                <CoinGeckoBadge compact />
+              </div>
+              <LpComparisonChart data={result.series} />
+            </div>
 
             {/* Range Summary Footer */}
             <div className="rounded-2xl bg-[#181818] border border-[#272727] p-5 grid grid-cols-1 md:grid-cols-3 gap-4 caption-2 font-mono">
