@@ -373,13 +373,13 @@ export async function fetchLaunchCohort(
   const maxH = spec.slices[spec.slices.length - 1][1];
 
   // 1) Unbiased chronological slices (mostly dead/decayed + organic survivors)
-  // 2) Same-window trending survivors (so we have enough active survivors in the same cohort to compare!)
+  // 2) Same-window default trending sort (verified in probe to return active $24K-$2M survivors in exact window)
   const queries = [
     ...spec.slices.map(
       ([a, b]) =>
         `/pools/megafilter?networks=solana${dexParam}&pool_created_hour_min=${a}&pool_created_hour_max=${b}&sort=pool_created_at_desc&include=base_token&page=1`
     ),
-    `/pools/megafilter?networks=solana${dexParam}&pool_created_hour_min=${minH}&pool_created_hour_max=${maxH}&sort=h6_trending&include=base_token&page=1`,
+    `/pools/megafilter?networks=solana${dexParam}&pool_created_hour_min=${minH}&pool_created_hour_max=${maxH}&include=base_token&page=1`,
   ];
 
   const settled = await Promise.allSettled(

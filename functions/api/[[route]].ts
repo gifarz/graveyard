@@ -51,7 +51,7 @@ app.get('/health', (c) => {
 app.get('/hero-cohort', async (c) => {
   try {
     const { source, windowLabel, pools } = await fetchLaunchCohort(c.env || {}, 'launch_72h');
-    const slice = pools.slice(0, 48).map((p) => {
+    const allMapped = pools.map((p) => {
       const status: 'SURVIVOR' | 'DECAYING' | 'DRAINED' =
         p.reserveUsd >= 15000 && p.volume24hUsd >= 500
           ? 'SURVIVOR'
@@ -70,7 +70,10 @@ app.get('/hero-cohort', async (c) => {
       };
     });
 
-    // Sort survivors left, decaying middle, drained right for instant visual storytelling
+    const survivors = allMapped.filter((p) => p.status === 'SURVIVOR').slice(0, 14);
+    const nonSurvivors = allMapped.filter((p) => p.status !== 'SURVIVOR').slice(0, 48 - survivors.length);
+    const slice = [...survivors, ...nonSurvivors];
+
     const order = { SURVIVOR: 0, DECAYING: 1, DRAINED: 2 };
     slice.sort((a, b) => order[a.status] - order[b.status] || b.reserveUsd - a.reserveUsd);
 
@@ -187,14 +190,26 @@ app.post('/backtest', async (c) => {
             }
           }
 
-          const [ohlcvRes, riskInfo] = await Promise.all([
+          const [ohlcvPrimary, riskInfo] = await Promise.all([
             fetchPoolOhlcv(c.env || {}, pool.address, config.timeframe, aggregate, limit, beforeTs),
             cfg.hasKey && pool.baseTokenAddress
               ? fetchTokenRiskInfo(c.env || {}, pool.baseTokenAddress)
               : Promise.resolve(null),
           ]);
 
-          return simulatePoolTrade(pool, ohlcvRes.candles, config, riskInfo || undefined);
+          let candles = ohlcvPrimary.candles;
+          if (candles.length < 2 && beforeTs) {
+            const fallbackOhlcv = await fetchPoolOhlcv(
+              c.env || {},
+              pool.address,
+              config.timeframe,
+              aggregate,
+              limit
+            ).catch(() => ({ candles: [] }));
+            candles = fallbackOhlcv.candles;
+          }
+
+          return simulatePoolTrade(pool, candles, config, riskInfo || undefined);
         })
       );
 

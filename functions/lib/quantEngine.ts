@@ -139,9 +139,48 @@ export function simulatePoolTrade(
   config: BacktestConfig,
   risk?: TokenRiskInfo
 ): BacktestTrade | null {
-  if (candles.length < 2) return null;
-
   const outcome = classifyOutcome(pool, config.rugLiquidityFloorUsd);
+
+  // Instant-rug pools that drained inside their launch hour often have 0-1 hourly candles.
+  // Silently dropping them would re-introduce survivorship bias, so record them honestly as RUG_LIQUIDITY.
+  if (candles.length < 2) {
+    if (outcome !== 'DEAD') return null;
+    const refCandle = candles[0];
+    const entryPrice = refCandle ? (refCandle[1] > 0 ? refCandle[1] : refCandle[4]) : Math.max(pool.priceUsd, 0.000001);
+    const exitPrice = refCandle && refCandle[3] > 0 ? refCandle[3] : Math.min(pool.priceUsd, entryPrice * 0.12);
+    const grossPnlPct = entryPrice > 0 ? round2(((exitPrice - entryPrice) / entryPrice) * 100) : -85;
+    const venueFee = getVenueFeePct(pool.dex) * 2;
+    const exitImpact = estimatePriceImpactPct(config.positionSizeUsd, Math.max(pool.reserveUsd, 150));
+    const totalCostPct = round2(Math.min(85, venueFee + exitImpact + 18));
+    const netPnlPct = round2(Math.max(-99, grossPnlPct - totalCostPct));
+    const ts = refCandle ? refCandle[0] : Math.floor((Date.parse(pool.poolCreatedAt || '') || Date.now()) / 1000);
+    return {
+      poolAddress: pool.address,
+      poolName: pool.name,
+      dex: pool.dex,
+      baseTokenSymbol: pool.baseTokenSymbol,
+      baseTokenAddress: pool.baseTokenAddress,
+      baseTokenImageUrl: pool.baseTokenImageUrl,
+      poolStatus: pool.status,
+      outcome: 'DEAD',
+      poolCreatedAt: pool.poolCreatedAt,
+      entryTimestamp: ts,
+      exitTimestamp: ts + 3600,
+      entryPrice,
+      exitPrice,
+      grossPnlPct,
+      pnlPct: netPnlPct,
+      pnlUsd: round2((config.positionSizeUsd * netPnlPct) / 100),
+      executionCostPct: totalCostPct,
+      exitReason: 'RUG_LIQUIDITY',
+      maxDrawdownPct: round2(Math.min(99, Math.abs(Math.min(0, grossPnlPct)))),
+      reserveUsd: pool.reserveUsd,
+      volume24hUsd: pool.volume24hUsd,
+      candlesAnalyzed: Math.max(1, candles.length),
+      gtUrl: pool.gtUrl,
+      risk,
+    };
+  }
 
   // Anchor entry to launch + entryDelayHours when pool_created_at is available
   let entryIdx = 0;
