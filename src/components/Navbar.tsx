@@ -11,6 +11,7 @@ export function Navbar() {
     { label: 'Overview', to: '/' },
     { label: 'Backtester', to: '/app?mode=backtest' },
     { label: 'LP Simulator', to: '/app?mode=lp' },
+    { label: 'Methodology', to: '/methodology' },
   ];
 
   return (
@@ -36,6 +37,7 @@ export function Navbar() {
             {navItems.map((item) => {
               const active =
                 (item.to === '/' && location.pathname === '/') ||
+                (item.to === '/methodology' && location.pathname === '/methodology') ||
                 (item.to.includes('backtest') &&
                   isApp &&
                   (!location.search || location.search.includes('backtest'))) ||

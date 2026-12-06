@@ -78,6 +78,7 @@ export interface BacktestTrade {
   reserveUsd: number;
   volume24hUsd: number;
   candlesAnalyzed: number;
+  pricePath: number[]; // Entry-to-exit close prices for inline replay sparkline
   gtUrl: string;
   risk?: TokenRiskInfo;
   filteredByRisk?: boolean;
@@ -184,6 +185,17 @@ export interface LpSimPoint {
   ilPct: number;
 }
 
+export interface RangeComparisonRow {
+  rangePct: number;
+  label: string;
+  timeInRangePct: number;
+  estimatedAprPct: number;
+  impermanentLossPct: number;
+  netVsHodlPct: number;
+  netVsHodlUsd: number;
+  isOptimal: boolean;
+}
+
 export interface LpSimResult {
   dataSource: 'coingecko-pro' | 'coingecko-demo' | 'coingecko-geckoterminal';
   fetchedAt: string;
@@ -204,6 +216,8 @@ export interface LpSimResult {
   netVsHodlUsd: number;
   netVsHodlPct: number;
   breakEvenFeeAprPct: number;
+  optimalRangePct: number;
+  rangeComparison: RangeComparisonRow[];
   series: LpSimPoint[];
 }
 

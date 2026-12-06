@@ -12,6 +12,7 @@ import type {
   OhlcvCandle,
   PerformanceSummary,
   PoolSummary,
+  RangeComparisonRow,
   TokenRiskInfo,
 } from '../../src/types/quant';
 import type { DataSourceKind } from './coingecko';
@@ -177,6 +178,7 @@ export function simulatePoolTrade(
       reserveUsd: pool.reserveUsd,
       volume24hUsd: pool.volume24hUsd,
       candlesAnalyzed: Math.max(1, candles.length),
+      pricePath: [entryPrice, exitPrice],
       gtUrl: pool.gtUrl,
       risk,
     };
@@ -208,6 +210,7 @@ export function simulatePoolTrade(
   let exitReason: ExitReason = 'TIME_EXIT';
   let worstLow = entryPrice;
   let analyzed = 1;
+  const pricePath: number[] = [entryPrice];
 
   const maxIdx = Math.min(candles.length - 1, entryIdx + config.maxHoldCandles);
 
@@ -221,6 +224,7 @@ export function simulatePoolTrade(
       exitPrice = Math.max(low, entryPrice * 0.05);
       exitTimestamp = ts;
       exitReason = 'RUG_LIQUIDITY';
+      pricePath.push(exitPrice);
       break;
     }
 
@@ -228,6 +232,7 @@ export function simulatePoolTrade(
       exitPrice = slPrice;
       exitTimestamp = ts;
       exitReason = 'STOP_LOSS';
+      pricePath.push(exitPrice);
       break;
     }
 
@@ -235,11 +240,13 @@ export function simulatePoolTrade(
       exitPrice = tpPrice;
       exitTimestamp = ts;
       exitReason = 'TAKE_PROFIT';
+      pricePath.push(exitPrice);
       break;
     }
 
     exitPrice = close;
     exitTimestamp = ts;
+    pricePath.push(close > 0 ? close : entryPrice);
   }
 
   // If the pool drained below the rug liquidity floor by end of window without hitting TP,
@@ -291,6 +298,7 @@ export function simulatePoolTrade(
     reserveUsd: pool.reserveUsd,
     volume24hUsd: pool.volume24hUsd,
     candlesAnalyzed: analyzed,
+    pricePath: pricePath.slice(0, 32),
     gtUrl: pool.gtUrl,
     risk,
   };
@@ -493,30 +501,23 @@ export function buildBacktestResult(
 }
 
 /**
- * Concentrated / Full-Range LP Position Simulator
+ * Internal single-range LP evaluator (reused across all 5 widths for Optimal Range Matrix
+ * with zero additional API calls).
  */
-export function runLpSimulation(
-  dataSource: DataSourceKind,
+function evaluateSingleLpRange(
   pool: PoolSummary,
   candles: OhlcvCandle[],
-  config: LpSimConfig
-): LpSimResult {
-  if (candles.length < 2) {
-    throw new Error('Not enough historical OHLCV candles returned for this pool.');
-  }
-
+  config: LpSimConfig,
+  rangePctOverride: number
+) {
   const initialPrice = candles[0][4] > 0 ? candles[0][4] : candles[0][1];
-  if (initialPrice <= 0) {
-    throw new Error('Invalid initial price in pool OHLCV data.');
-  }
-
-  const isFullRange = config.rangePct <= 0;
+  const isFullRange = rangePctOverride <= 0;
   const lowerBound = isFullRange
     ? initialPrice * 0.0001
-    : initialPrice * (1 - config.rangePct / 100);
+    : initialPrice * (1 - rangePctOverride / 100);
   const upperBound = isFullRange
     ? initialPrice * 10000
-    : initialPrice * (1 + config.rangePct / 100);
+    : initialPrice * (1 + rangePctOverride / 100);
 
   const sqrtP0 = Math.sqrt(initialPrice);
   const sqrtPa = Math.sqrt(lowerBound);
@@ -588,7 +589,6 @@ export function runLpSimulation(
   const last = series[series.length - 1];
   const finalPrice = last.price;
   const timeInRangePct = round2((inRangeCount / candles.length) * 100);
-
   const elapsedDays = Math.max(
     0.25,
     (candles[candles.length - 1][0] - candles[0][0]) / (60 * 60 * 24)
@@ -596,7 +596,6 @@ export function runLpSimulation(
   const estimatedAprPct = round2(
     ((cumulativeFeesUsd / config.depositUsd) * (365 / elapsedDays)) * 100
   );
-
   const lpValueWithoutFees = last.lpValueUsd - cumulativeFeesUsd;
   const impermanentLossUsd = round2(lpValueWithoutFees - last.hodlValueUsd);
   const impermanentLossPct = last.ilPct;
@@ -604,15 +603,10 @@ export function runLpSimulation(
   const netVsHodlPct = round2(
     last.hodlValueUsd > 0 ? (netVsHodlUsd / last.hodlValueUsd) * 100 : 0
   );
-
   const annualizedIlDrag =
     (Math.abs(Math.min(0, impermanentLossUsd)) / config.depositUsd) * (365 / elapsedDays) * 100;
 
   return {
-    dataSource,
-    fetchedAt: new Date().toISOString(),
-    pool,
-    config,
     initialPrice,
     finalPrice,
     lowerBound,
@@ -629,5 +623,70 @@ export function runLpSimulation(
     netVsHodlPct,
     breakEvenFeeAprPct: round2(annualizedIlDrag),
     series,
+  };
+}
+
+/**
+ * Concentrated / Full-Range LP Position Simulator + 5-Width Optimal Range Matrix
+ */
+export function runLpSimulation(
+  dataSource: DataSourceKind,
+  pool: PoolSummary,
+  candles: OhlcvCandle[],
+  config: LpSimConfig
+): LpSimResult {
+  if (candles.length < 2) {
+    throw new Error('Not enough historical OHLCV candles returned for this pool.');
+  }
+
+  const initialPrice = candles[0][4] > 0 ? candles[0][4] : candles[0][1];
+  if (initialPrice <= 0) {
+    throw new Error('Invalid initial price in pool OHLCV data.');
+  }
+
+  const primary = evaluateSingleLpRange(pool, candles, config, config.rangePct);
+
+  const candidateRanges: Array<{ pct: number; label: string }> = [
+    { pct: 5, label: '±5%' },
+    { pct: 10, label: '±10%' },
+    { pct: 15, label: '±15%' },
+    { pct: 30, label: '±30%' },
+    { pct: 0, label: 'Full' },
+  ];
+
+  const rawRows = candidateRanges.map((r) => {
+    const evalRes =
+      r.pct === config.rangePct
+        ? primary
+        : evaluateSingleLpRange(pool, candles, config, r.pct);
+    return {
+      rangePct: r.pct,
+      label: r.label,
+      timeInRangePct: evalRes.timeInRangePct,
+      estimatedAprPct: evalRes.estimatedAprPct,
+      impermanentLossPct: evalRes.impermanentLossPct,
+      netVsHodlPct: evalRes.netVsHodlPct,
+      netVsHodlUsd: evalRes.netVsHodlUsd,
+      isOptimal: false,
+    };
+  });
+
+  let bestIdx = 0;
+  for (let i = 1; i < rawRows.length; i++) {
+    if (rawRows[i].netVsHodlPct > rawRows[bestIdx].netVsHodlPct) {
+      bestIdx = i;
+    }
+  }
+  rawRows[bestIdx].isOptimal = true;
+  const rangeComparison: RangeComparisonRow[] = rawRows;
+
+  return {
+    dataSource,
+    fetchedAt: new Date().toISOString(),
+    pool,
+    config,
+    ...primary,
+    optimalRangePct: rawRows[bestIdx].rangePct,
+    rangeComparison,
   };
 }

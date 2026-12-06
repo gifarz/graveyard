@@ -34,6 +34,9 @@ export function Footer() {
           <Link to="/app?mode=lp" className="hover:text-white transition-colors duration-300">
             LP Simulator
           </Link>
+          <Link to="/methodology" className="hover:text-white transition-colors duration-300">
+            Methodology
+          </Link>
           <a
             href="https://www.coingecko.com/en/api/documentation"
             target="_blank"

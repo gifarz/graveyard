@@ -10,6 +10,7 @@ import { detectSolanaProvider, shortenAddress } from '../lib/solanaWallet';
 export function TerminalPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const mode = searchParams.get('mode') === 'lp' ? 'lp' : 'backtest';
+  const poolParam = searchParams.get('pool');
 
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
   const [walletError, setWalletError] = useState<string | null>(null);
@@ -53,8 +54,12 @@ export function TerminalPage() {
     setWalletAddress(null);
   };
 
-  const setMode = (next: 'backtest' | 'lp') => {
-    setSearchParams({ mode: next });
+  const setMode = (next: 'backtest' | 'lp', poolAddress?: string) => {
+    if (next === 'lp' && poolAddress) {
+      setSearchParams({ mode: 'lp', pool: poolAddress });
+    } else {
+      setSearchParams({ mode: next });
+    }
   };
 
   return (
@@ -136,9 +141,15 @@ export function TerminalPage() {
         {/* Active Mode Workspace with weighted entrance transition */}
         <div key={mode} className="panel-enter">
           {mode === 'backtest' ? (
-            <BacktesterPanel onOpenSwap={(t) => setSwapTarget(t)} />
+            <BacktesterPanel
+              onOpenSwap={(t) => setSwapTarget(t)}
+              onSimulateLp={(poolAddress) => setMode('lp', poolAddress)}
+            />
           ) : (
-            <LpSimulatorPanel onOpenSwap={(t) => setSwapTarget(t)} />
+            <LpSimulatorPanel
+              onOpenSwap={(t) => setSwapTarget(t)}
+              initialPoolAddress={poolParam}
+            />
           )}
         </div>
       </div>

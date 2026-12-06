@@ -14,6 +14,7 @@ import { TokenAvatar } from './TokenAvatar';
 
 interface LpSimulatorPanelProps {
   onOpenSwap: (target: SwapTarget) => void;
+  initialPoolAddress?: string | null;
 }
 
 function formatUsd(n: number): string {
@@ -23,10 +24,10 @@ function formatUsd(n: number): string {
   return `$${n.toFixed(2)}`;
 }
 
-export function LpSimulatorPanel({ onOpenSwap }: LpSimulatorPanelProps) {
+export function LpSimulatorPanel({ onOpenSwap, initialPoolAddress }: LpSimulatorPanelProps) {
   const [pools, setPools] = useState<PoolSummary[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedPool, setSelectedPool] = useState<string>('');
+  const [selectedPool, setSelectedPool] = useState<string>(initialPoolAddress || '');
   const [depositUsd, setDepositUsd] = useState(5000);
   const [rangePct, setRangePct] = useState(15);
   const [lookbackDays, setLookbackDays] = useState<1 | 7 | 14 | 30>(7);
@@ -58,7 +59,7 @@ export function LpSimulatorPanel({ onOpenSwap }: LpSimulatorPanelProps) {
     }
   };
 
-  const runSimulation = async (overridePool?: string) => {
+  const runSimulation = async (overridePool?: string, overrideRange?: number) => {
     const poolAddress = overridePool || selectedPool;
     if (!poolAddress) return;
 
@@ -68,7 +69,7 @@ export function LpSimulatorPanel({ onOpenSwap }: LpSimulatorPanelProps) {
       const payload: LpSimConfig = {
         poolAddress,
         depositUsd,
-        rangePct,
+        rangePct: overrideRange !== undefined ? overrideRange : rangePct,
         lookbackDays,
         feeTierBps,
       };
@@ -90,6 +91,13 @@ export function LpSimulatorPanel({ onOpenSwap }: LpSimulatorPanelProps) {
   useEffect(() => {
     void loadPools();
   }, []);
+
+  useEffect(() => {
+    if (initialPoolAddress && initialPoolAddress !== selectedPool) {
+      setSelectedPool(initialPoolAddress);
+      void runSimulation(initialPoolAddress);
+    }
+  }, [initialPoolAddress]);
 
   useEffect(() => {
     if (selectedPool && !result) {
@@ -156,7 +164,10 @@ export function LpSimulatorPanel({ onOpenSwap }: LpSimulatorPanelProps) {
                   <button
                     key={p.address}
                     type="button"
-                    onClick={() => setSelectedPool(p.address)}
+                    onClick={() => {
+                      setSelectedPool(p.address);
+                      void runSimulation(p.address);
+                    }}
                     className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-left cursor-pointer transition-colors duration-200 ${
                       active
                         ? 'bg-[#272727] border-white text-white'
@@ -406,6 +417,68 @@ export function LpSimulatorPanel({ onOpenSwap }: LpSimulatorPanelProps) {
                 </p>
               </div>
             </div>
+
+            {/* 5-Width Optimal Range Matrix (0 extra API calls) */}
+            {result.rangeComparison && result.rangeComparison.length > 0 && (
+              <div className="rounded-2xl bg-[#181818] border border-[#272727] p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="caption-4 font-mono uppercase tracking-wider text-[#9B9B9B]">
+                      Optimal Range Matrix ({result.config.lookbackDays}D Replay)
+                    </p>
+                    <p className="caption-5 text-[#9B9B9B]">
+                      Click any width to switch the main chart immediately.
+                    </p>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-md bg-[#000000] border border-[#4ADE80] caption-5 font-mono text-[#4ADE80]">
+                    Best Range:{' '}
+                    {result.optimalRangePct === 0 ? 'Full' : `±${result.optimalRangePct}%`}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {result.rangeComparison.map((row) => {
+                    const isSelected = row.rangePct === result.config.rangePct;
+                    const positive = row.netVsHodlPct >= 0;
+                    return (
+                      <button
+                        key={row.label}
+                        type="button"
+                        onClick={() => {
+                          setRangePct(row.rangePct);
+                          void runSimulation(result.pool.address, row.rangePct);
+                        }}
+                        className={`rounded-xl p-3 text-left border cursor-pointer transition-colors duration-200 ${
+                          isSelected
+                            ? 'bg-[#272727] border-white'
+                            : 'bg-[#000000] border-[#272727] hover:border-[#313131]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1 mb-1">
+                          <span className="caption-3 font-mono text-white">{row.label}</span>
+                          {row.isOptimal && (
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#4ADE80] text-black font-semibold">
+                              BEST
+                            </span>
+                          )}
+                        </div>
+                        <p
+                          className={`caption-3 font-mono ${
+                            positive ? 'text-[#4ADE80]' : 'text-[#EF4444]'
+                          }`}
+                        >
+                          {positive ? '+' : ''}
+                          {row.netVsHodlPct.toFixed(2)}%
+                        </p>
+                        <p className="caption-5 font-mono text-[#9B9B9B] mt-0.5">
+                          {row.timeInRangePct.toFixed(0)}% in range
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* LP vs HODL Chart with CoinGecko attribution */}
             <div className="space-y-2">

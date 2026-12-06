@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import {
   ArrowUpRight,
+  CaretDown,
   Check,
+  Coins,
   Funnel,
   Link as LinkIcon,
   Play,
@@ -17,9 +19,11 @@ import { DualEquityChart } from './DualEquityChart';
 import { FactorAnalysisPanel } from './FactorAnalysisPanel';
 import type { SwapTarget } from './JupiterSwapDrawer';
 import { TokenAvatar } from './TokenAvatar';
+import { TradeSparkline } from './TradeSparkline';
 
 interface BacktesterPanelProps {
   onOpenSwap: (target: SwapTarget) => void;
+  onSimulateLp: (poolAddress: string) => void;
 }
 
 const DEFAULT_CONFIG: BacktestConfig = {
@@ -87,12 +91,13 @@ function loadConfigFromUrl(): BacktestConfig {
   }
 }
 
-export function BacktesterPanel({ onOpenSwap }: BacktesterPanelProps) {
+export function BacktesterPanel({ onOpenSwap, onSimulateLp }: BacktesterPanelProps) {
   const [config, setConfig] = useState<BacktestConfig>(() => loadConfigFromUrl());
   const [result, setResult] = useState<BacktestResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [expandedPool, setExpandedPool] = useState<string | null>(null);
 
   const runBacktest = async (cfg: BacktestConfig) => {
     setLoading(true);
@@ -554,96 +559,136 @@ export function BacktesterPanel({ onOpenSwap }: BacktesterPanelProps) {
                   <tbody className="divide-y divide-[#272727] body-6">
                     {result.trades.map((t) => {
                       const positive = t.pnlPct >= 0;
+                      const isExpanded = expandedPool === t.poolAddress;
                       return (
-                        <tr
-                          key={t.poolAddress}
-                          className="hover:bg-[#1F1F1F] transition-colors duration-200"
-                        >
-                          <td className="py-3 px-4">
-                            <div className="flex items-center gap-3">
-                              <TokenAvatar
-                                src={t.baseTokenImageUrl}
-                                symbol={t.baseTokenSymbol}
-                                size="md"
-                              />
-                              <div>
-                                <a
-                                  href={t.gtUrl}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="body-4 text-white hover:underline inline-flex items-center gap-1"
-                                >
-                                  <span>{t.poolName}</span>
-                                  <ArrowUpRight size={12} className="text-[#9B9B9B]" />
-                                </a>
-                                <p className="caption-5 font-mono text-[#9B9B9B] uppercase">
-                                  {t.dex} · {formatUsd(t.reserveUsd)} liq
-                                </p>
+                        <Fragment key={t.poolAddress}>
+                          <tr
+                            onClick={() =>
+                              setExpandedPool(isExpanded ? null : t.poolAddress)
+                            }
+                            className="hover:bg-[#1F1F1F] transition-colors duration-200 cursor-pointer"
+                          >
+                            <td className="py-3 px-4">
+                              <div className="flex items-center gap-2.5">
+                                <CaretDown
+                                  size={14}
+                                  className={`text-[#9B9B9B] shrink-0 transition-transform duration-200 ${
+                                    isExpanded ? 'rotate-180 text-white' : ''
+                                  }`}
+                                />
+                                <TokenAvatar
+                                  src={t.baseTokenImageUrl}
+                                  symbol={t.baseTokenSymbol}
+                                  size="md"
+                                />
+                                <div>
+                                  <a
+                                    href={t.gtUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="body-4 text-white hover:underline inline-flex items-center gap-1"
+                                  >
+                                    <span>{t.poolName}</span>
+                                    <ArrowUpRight size={12} className="text-[#9B9B9B]" />
+                                  </a>
+                                  <p className="caption-5 font-mono text-[#9B9B9B] uppercase">
+                                    {t.dex} · {formatUsd(t.reserveUsd)} liq
+                                  </p>
+                                </div>
                               </div>
-                            </div>
-                          </td>
-                          <td className="py-3 px-4">
-                            <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded caption-5 font-mono uppercase ${
-                                t.outcome === 'SURVIVOR'
-                                  ? 'bg-[#000000] text-[#4ADE80] border border-[#272727]'
-                                  : 'bg-[#000000] text-[#EF4444] border border-[#272727]'
+                            </td>
+                            <td className="py-3 px-4">
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded caption-5 font-mono uppercase ${
+                                  t.outcome === 'SURVIVOR'
+                                    ? 'bg-[#000000] text-[#4ADE80] border border-[#272727]'
+                                    : 'bg-[#000000] text-[#EF4444] border border-[#272727]'
+                                }`}
+                              >
+                                {t.outcome}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 font-mono caption-5 text-[#9B9B9B]">
+                              {t.risk?.top10HolderPct !== null &&
+                              t.risk?.top10HolderPct !== undefined
+                                ? `Top10: ${t.risk.top10HolderPct}%`
+                                : 'Top10: —'}
+                              {t.risk?.mintAuthority === true && (
+                                <span className="block text-[#EF4444]">Mint active</span>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 font-mono caption-5 text-white">
+                              <span>{t.exitReason.replace('_', ' ')}</span>
+                              <span className="block text-[#9B9B9B]">
+                                Cost: −{t.executionCostPct.toFixed(1)}%
+                              </span>
+                            </td>
+                            <td
+                              className={`py-3 px-4 text-right font-mono body-4 ${
+                                positive ? 'text-[#4ADE80]' : 'text-[#EF4444]'
                               }`}
                             >
-                              {t.outcome}
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 font-mono caption-5 text-[#9B9B9B]">
-                            {t.risk?.top10HolderPct !== null && t.risk?.top10HolderPct !== undefined
-                              ? `Top10: ${t.risk.top10HolderPct}%`
-                              : 'Top10: —'}
-                            {t.risk?.mintAuthority === true && (
-                              <span className="block text-[#EF4444]">Mint active</span>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 font-mono caption-5 text-white">
-                            <span>{t.exitReason.replace('_', ' ')}</span>
-                            <span className="block text-[#9B9B9B]">
-                              Cost: −{t.executionCostPct.toFixed(1)}%
-                            </span>
-                          </td>
-                          <td
-                            className={`py-3 px-4 text-right font-mono body-4 ${
-                              positive ? 'text-[#4ADE80]' : 'text-[#EF4444]'
-                            }`}
-                          >
-                            <span className="inline-flex items-center gap-1">
-                              {positive ? <TrendUp size={14} /> : <TrendDown size={14} />}
-                              {positive ? '+' : ''}
-                              {t.pnlPct.toFixed(1)}%
-                            </span>
-                            <span className="block caption-5 text-[#9B9B9B]">
-                              Gross {t.grossPnlPct >= 0 ? '+' : ''}
-                              {t.grossPnlPct.toFixed(1)}%
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 text-right">
-                            {t.baseTokenAddress ? (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onOpenSwap({
-                                    symbol: t.baseTokenSymbol,
-                                    tokenMint: t.baseTokenAddress,
-                                    poolAddress: t.poolAddress,
-                                    imageUrl: t.baseTokenImageUrl,
-                                  })
-                                }
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#272727] hover:bg-[#313131] text-white caption-4 cursor-pointer transition-colors duration-200"
-                              >
-                                <Swap size={13} />
-                                <span>Swap</span>
-                              </button>
-                            ) : (
-                              <span className="caption-5 text-[#9B9B9B]">N/A</span>
-                            )}
-                          </td>
-                        </tr>
+                              <span className="inline-flex items-center gap-1">
+                                {positive ? <TrendUp size={14} /> : <TrendDown size={14} />}
+                                {positive ? '+' : ''}
+                                {t.pnlPct.toFixed(1)}%
+                              </span>
+                              <span className="block caption-5 text-[#9B9B9B]">
+                                Gross {t.grossPnlPct >= 0 ? '+' : ''}
+                                {t.grossPnlPct.toFixed(1)}%
+                              </span>
+                            </td>
+                            <td
+                              className="py-3 px-4 text-right"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                {t.outcome === 'SURVIVOR' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onSimulateLp(t.poolAddress)}
+                                    title="Simulate concentrated LP position on this surviving pool"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#000000] border border-[#313131] hover:border-white text-white caption-4 cursor-pointer transition-colors duration-200"
+                                  >
+                                    <Coins size={13} className="text-[#4ADE80]" />
+                                    <span>Sim LP</span>
+                                  </button>
+                                )}
+                                {t.baseTokenAddress ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onOpenSwap({
+                                        symbol: t.baseTokenSymbol,
+                                        tokenMint: t.baseTokenAddress,
+                                        poolAddress: t.poolAddress,
+                                        imageUrl: t.baseTokenImageUrl,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#272727] hover:bg-[#313131] text-white caption-4 cursor-pointer transition-colors duration-200"
+                                  >
+                                    <Swap size={13} />
+                                    <span>Swap</span>
+                                  </button>
+                                ) : (
+                                  <span className="caption-5 text-[#9B9B9B]">N/A</span>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                          {isExpanded && (
+                            <tr>
+                              <td colSpan={6} className="p-0">
+                                <TradeSparkline
+                                  trade={t}
+                                  takeProfitPct={config.takeProfitPct}
+                                  stopLossPct={config.stopLossPct}
+                                />
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
                       );
                     })}
                   </tbody>
