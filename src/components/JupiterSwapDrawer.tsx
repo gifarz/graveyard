@@ -10,7 +10,7 @@ import {
   X,
 } from '@phosphor-icons/react';
 import type { JupiterQuoteSummary } from '../types/quant';
-import { buildBlinkUrl, detectSolanaProvider } from '../lib/solanaWallet';
+import { buildBlinkUrl, detectSolanaProvider, type DetectedWallet } from '../lib/solanaWallet';
 import { TokenAvatar } from './TokenAvatar';
 
 export interface SwapTarget {
@@ -23,6 +23,7 @@ export interface SwapTarget {
 interface JupiterSwapDrawerProps {
   target: SwapTarget | null;
   walletAddress: string | null;
+  connectedWallet?: DetectedWallet | null;
   onConnectWallet: () => Promise<void>;
   onClose: () => void;
 }
@@ -39,6 +40,7 @@ function base64ToUint8Array(base64: string): Uint8Array {
 export function JupiterSwapDrawer({
   target,
   walletAddress,
+  connectedWallet,
   onConnectWallet,
   onClose,
 }: JupiterSwapDrawerProps) {
@@ -110,7 +112,7 @@ export function JupiterSwapDrawer({
       return;
     }
 
-    const detected = detectSolanaProvider();
+    const detected = connectedWallet || detectSolanaProvider();
     if (!detected?.provider.signAndSendTransaction) {
       setQuoteError(
         'No compatible Solana wallet extension detected. Install Phantom, Solflare, or Backpack.'
@@ -239,6 +241,14 @@ export function JupiterSwapDrawer({
                     {Number(quote.outAmount).toLocaleString()}
                   </span>
                 </div>
+                {Number(quote.rawQuote?.swapUsdValue) > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-[#9B9B9B]">Est. Value</span>
+                    <span className="font-mono text-white">
+                      ${Number(quote.rawQuote.swapUsdValue).toFixed(2)}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span className="text-[#9B9B9B]">Price impact</span>
                   <span className="font-mono text-white">

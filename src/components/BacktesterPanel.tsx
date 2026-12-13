@@ -102,6 +102,7 @@ export function BacktesterPanel({ onOpenSwap, onSimulateLp }: BacktesterPanelPro
   const runBacktest = async (cfg: BacktestConfig) => {
     setLoading(true);
     setError(null);
+    setExpandedPool(null);
     try {
       const res = await fetch('/api/backtest', {
         method: 'POST',
