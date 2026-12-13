@@ -274,6 +274,22 @@ async function callSolanaRpc<T>(rpcUrl: string, method: string, params: unknown[
   return json.result as T;
 }
 
+async function callSolanaRpcWithFallback<T>(
+  rpcUrls: string[],
+  method: string,
+  params: unknown[]
+): Promise<T> {
+  let lastError: Error = new Error('Solana RPC unavailable');
+  for (const url of rpcUrls) {
+    try {
+      return await callSolanaRpc<T>(url, method, params);
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error(String(err));
+    }
+  }
+  throw lastError;
+}
+
 app.get('/wallet-xray', async (c) => {
   try {
     const address = (c.req.query('address') || '').trim();
@@ -281,20 +297,36 @@ app.get('/wallet-xray', async (c) => {
       return c.json({ error: 'Enter a valid Solana wallet address (base58, 32–44 chars).' }, 400);
     }
 
-    const rpcUrl = (c.env?.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com').trim();
+    const envRpc = (c.env?.SOLANA_RPC_URL || '').trim();
+    const defaultMainnet = 'https://api.mainnet-beta.solana.com';
+    const rpcUrls = Array.from(
+      new Set([
+        ...(envRpc && envRpc !== defaultMainnet ? [envRpc] : []),
+        'https://solana-rpc.publicnode.com',
+        defaultMainnet,
+      ])
+    );
 
     const [balRes, splRes, token22Res] = await Promise.allSettled([
-      callSolanaRpc<{ value?: number }>(rpcUrl, 'getBalance', [address]),
-      callSolanaRpc<{ value?: RpcTokenAccountItem[] }>(rpcUrl, 'getTokenAccountsByOwner', [
-        address,
-        { programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' },
-        { encoding: 'jsonParsed' },
-      ]),
-      callSolanaRpc<{ value?: RpcTokenAccountItem[] }>(rpcUrl, 'getTokenAccountsByOwner', [
-        address,
-        { programId: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb' },
-        { encoding: 'jsonParsed' },
-      ]),
+      callSolanaRpcWithFallback<{ value?: number }>(rpcUrls, 'getBalance', [address]),
+      callSolanaRpcWithFallback<{ value?: RpcTokenAccountItem[] }>(
+        rpcUrls,
+        'getTokenAccountsByOwner',
+        [
+          address,
+          { programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' },
+          { encoding: 'jsonParsed' },
+        ]
+      ),
+      callSolanaRpcWithFallback<{ value?: RpcTokenAccountItem[] }>(
+        rpcUrls,
+        'getTokenAccountsByOwner',
+        [
+          address,
+          { programId: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb' },
+          { encoding: 'jsonParsed' },
+        ]
+      ),
     ]);
 
     if (

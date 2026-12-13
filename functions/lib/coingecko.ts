@@ -658,11 +658,36 @@ export async function fetchLaunchpadLeaderboard(
 
   const settled = await Promise.allSettled(
     venues.map(async (v) => {
-      const path = `/pools/megafilter?networks=solana&dexes=${v.id}&pool_created_hour_min=48&pool_created_hour_max=168&sort=pool_created_at_desc&include=base_token&page=1`;
-      const res = await fetchJsonCached<RawPoolsResponse>(cfg, path, 600);
-      const tokenImages = buildTokenImageMap(res.data.included);
-      const pools = (res.data.data || []).map((raw) => normalizePool(raw, tokenImages));
-      return { venue: v, source: res.source, pools };
+      const recentPath = `/pools/megafilter?networks=solana&dexes=${v.id}&pool_created_hour_min=48&pool_created_hour_max=168&sort=pool_created_at_desc&include=base_token&page=1`;
+      const trendingPath = `/pools/megafilter?networks=solana&dexes=${v.id}&pool_created_hour_min=48&pool_created_hour_max=168&include=base_token&page=1`;
+
+      const [recentRes, trendingRes] = await Promise.allSettled([
+        fetchJsonCached<RawPoolsResponse>(cfg, recentPath, 600),
+        fetchJsonCached<RawPoolsResponse>(cfg, trendingPath, 600),
+      ]);
+
+      const tokenImages = new Map<string, string>();
+      const seen = new Set<string>();
+      const pools: PoolSummary[] = [];
+      let source: DataSourceKind = cfg.source;
+
+      for (const r of [recentRes, trendingRes]) {
+        if (r.status === 'fulfilled') {
+          source = r.value.source;
+          for (const [k, img] of buildTokenImageMap(r.value.data.included)) {
+            tokenImages.set(k, img);
+          }
+          for (const raw of r.value.data.data || []) {
+            const p = normalizePool(raw, tokenImages);
+            if (p.address && !seen.has(p.address)) {
+              seen.add(p.address);
+              pools.push(p);
+            }
+          }
+        }
+      }
+
+      return { venue: v, source, pools };
     })
   );
 

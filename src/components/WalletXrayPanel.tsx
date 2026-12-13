@@ -20,7 +20,7 @@ interface WalletXrayPanelProps {
   onSimulateLp: (poolAddress: string) => void;
 }
 
-const SAMPLE_TRADER_ADDRESS = 'GThUX1Atko4tqhN2NaiTazWSeFWMuiUiswQrunPiLaG';
+const SAMPLE_TRADER_ADDRESS = '86xCnPeV69n6t3DnyGvkKobf9FdN2H9oiVDdaMpo2MMY';
 
 function formatUsd(n: number): string {
   const abs = Math.abs(n);
