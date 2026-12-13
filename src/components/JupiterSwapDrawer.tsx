@@ -337,6 +337,23 @@ export function JupiterSwapDrawer({
               <span>{submitting ? 'Signing in wallet...' : `Sign & Swap ${solAmount} SOL`}</span>
             </button>
           )}
+
+          <a
+            href={`https://jup.ag/swap/SOL-${target.tokenMint}`}
+            target="_blank"
+            rel="noreferrer"
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[#000000] border border-[#313131] hover:border-white text-white button-sm transition-colors duration-200"
+          >
+            <span>Open on Jupiter (jup.ag)</span>
+            <ArrowUpRight size={15} />
+          </a>
+
+          <p className="caption-5 text-[#9B9B9B] leading-relaxed">
+            Note: Wallets such as Phantom automatically warn on unverified free{' '}
+            <code className="text-white">*.pages.dev</code> domains during direct signing. Use{' '}
+            <strong className="text-white">Open on Jupiter</strong> to execute the exact same route
+            on jup.ag directly.
+          </p>
         </div>
       </div>
     </div>

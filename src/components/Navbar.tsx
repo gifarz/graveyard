@@ -11,6 +11,8 @@ export function Navbar() {
     { label: 'Overview', to: '/' },
     { label: 'Backtester', to: '/app?mode=backtest' },
     { label: 'LP Simulator', to: '/app?mode=lp' },
+    { label: 'Launchpads', to: '/app?mode=launchpads' },
+    { label: 'Wallet X-Ray', to: '/app?mode=xray' },
     { label: 'Methodology', to: '/methodology' },
   ];
 
@@ -41,7 +43,9 @@ export function Navbar() {
                 (item.to.includes('backtest') &&
                   isApp &&
                   (!location.search || location.search.includes('backtest'))) ||
-                (item.to.includes('lp') && isApp && location.search.includes('lp'));
+                (item.to.includes('mode=lp') && isApp && location.search.includes('mode=lp')) ||
+                (item.to.includes('launchpads') && isApp && location.search.includes('launchpads')) ||
+                (item.to.includes('xray') && isApp && location.search.includes('xray'));
 
               return (
                 <Link

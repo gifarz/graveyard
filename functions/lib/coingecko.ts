@@ -1,4 +1,12 @@
-import type { CohortId, OhlcvCandle, PoolStatus, PoolSummary, TokenRiskInfo } from '../../src/types/quant';
+import type {
+  CohortId,
+  LaunchpadLeaderboardResponse,
+  LaunchpadStats,
+  OhlcvCandle,
+  PoolStatus,
+  PoolSummary,
+  TokenRiskInfo,
+} from '../../src/types/quant';
 
 export interface EnvBindings {
   COINGECKO_API_KEY?: string;
@@ -561,4 +569,197 @@ export async function fetchTokenRiskInfo(
   } catch {
     return null;
   }
+}
+
+function median(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0
+    ? (sorted[mid - 1] + sorted[mid]) / 2
+    : sorted[mid];
+}
+
+function summarizeLaunchpad(id: string, name: string, pools: PoolSummary[]): LaunchpadStats {
+  const poolsSampled = pools.length;
+  const survivors = pools.filter((p) => p.reserveUsd >= 10000 && p.volume24hUsd >= 500);
+  const drained = pools.filter((p) => p.reserveUsd < 1000);
+  const survivalRatePct =
+    poolsSampled > 0 ? Math.round((survivors.length / poolsSampled) * 1000) / 10 : 0;
+  const drainedRatePct =
+    poolsSampled > 0 ? Math.round((drained.length / poolsSampled) * 1000) / 10 : 0;
+  const medianLiquidityUsd = Math.round(median(pools.map((p) => p.reserveUsd)) * 100) / 100;
+  const avgVolume24hUsd =
+    poolsSampled > 0
+      ? Math.round((pools.reduce((s, p) => s + p.volume24hUsd, 0) / poolsSampled) * 100) / 100
+      : 0;
+
+  const topPool = [...pools].sort((a, b) => b.reserveUsd - a.reserveUsd)[0];
+  const topSurvivor = topPool
+    ? {
+        name: topPool.name,
+        symbol: topPool.baseTokenSymbol,
+        address: topPool.address,
+        reserveUsd: topPool.reserveUsd,
+        gtUrl: topPool.gtUrl,
+        imageUrl: topPool.baseTokenImageUrl,
+      }
+    : null;
+
+  return {
+    id,
+    name,
+    poolsSampled,
+    survivorsCount: survivors.length,
+    drainedCount: drained.length,
+    survivalRatePct,
+    drainedRatePct,
+    medianLiquidityUsd,
+    avgVolume24hUsd,
+    topSurvivor,
+  };
+}
+
+export async function fetchLaunchpadLeaderboard(
+  env: EnvBindings
+): Promise<LaunchpadLeaderboardResponse> {
+  const cfg = resolveCoinGeckoConfig(env);
+  const venues: Array<{ id: string; name: string }> = [
+    { id: 'pump-fun', name: 'Pump.fun' },
+    { id: 'pumpswap', name: 'PumpSwap' },
+    { id: 'meteora-dbc', name: 'Meteora DBC' },
+    { id: 'raydium-launchlab', name: 'Raydium LaunchLab' },
+  ];
+
+  const windowLabel = 'Solana launches 48h–168h ago (7D cohort)';
+  const outcomeRule = 'Survivor = reserve_in_usd >= $10,000 AND 24h volume >= $500';
+
+  if (cfg.source !== 'coingecko-pro') {
+    const fallback = await fetchSolanaPools(env, 'mixed');
+    const grouped = new Map<string, PoolSummary[]>();
+    for (const p of fallback.pools) {
+      const key = p.dex || 'Solana DEX';
+      const list = grouped.get(key) || [];
+      list.push(p);
+      grouped.set(key, list);
+    }
+    const launchpads = Array.from(grouped.entries())
+      .map(([dexName, list]) => summarizeLaunchpad(dexName, dexName, list))
+      .sort((a, b) => b.survivalRatePct - a.survivalRatePct);
+
+    return {
+      dataSource: fallback.source,
+      fetchedAt: new Date().toISOString(),
+      windowLabel: `${windowLabel} (public feed fallback)`,
+      outcomeRule,
+      launchpads,
+    };
+  }
+
+  const settled = await Promise.allSettled(
+    venues.map(async (v) => {
+      const path = `/pools/megafilter?networks=solana&dexes=${v.id}&pool_created_hour_min=48&pool_created_hour_max=168&sort=pool_created_at_desc&include=base_token&page=1`;
+      const res = await fetchJsonCached<RawPoolsResponse>(cfg, path, 600);
+      const tokenImages = buildTokenImageMap(res.data.included);
+      const pools = (res.data.data || []).map((raw) => normalizePool(raw, tokenImages));
+      return { venue: v, source: res.source, pools };
+    })
+  );
+
+  let resolvedSource: DataSourceKind = cfg.source;
+  const launchpads: LaunchpadStats[] = [];
+
+  for (const item of settled) {
+    if (item.status === 'fulfilled') {
+      resolvedSource = item.value.source;
+      launchpads.push(
+        summarizeLaunchpad(item.value.venue.id, item.value.venue.name, item.value.pools)
+      );
+    }
+  }
+
+  launchpads.sort(
+    (a, b) => b.survivalRatePct - a.survivalRatePct || b.medianLiquidityUsd - a.medianLiquidityUsd
+  );
+
+  return {
+    dataSource: resolvedSource,
+    fetchedAt: new Date().toISOString(),
+    windowLabel,
+    outcomeRule,
+    launchpads,
+  };
+}
+
+interface RawMultiTokenResource {
+  id: string;
+  attributes?: {
+    address?: string;
+    name?: string;
+    symbol?: string;
+    image_url?: string | null;
+    price_usd?: string | null;
+    total_reserve_in_usd?: string | null;
+    volume_usd?: { h24?: string | null };
+  };
+  relationships?: {
+    top_pools?: { data?: Array<{ id?: string }> };
+  };
+}
+
+interface RawMultiTokensResponse {
+  data?: RawMultiTokenResource[];
+}
+
+export interface MultiTokenOnchainInfo {
+  symbol: string;
+  name: string;
+  imageUrl: string | null;
+  priceUsd: number;
+  totalReserveUsd: number;
+  volume24hUsd: number;
+  topPoolAddress: string | null;
+}
+
+export async function fetchMultiTokensOnchain(
+  env: EnvBindings,
+  mints: string[]
+): Promise<{ source: DataSourceKind; tokens: Map<string, MultiTokenOnchainInfo> }> {
+  const cfg = resolveCoinGeckoConfig(env);
+  const tokens = new Map<string, MultiTokenOnchainInfo>();
+  const unique = Array.from(new Set(mints.map((m) => m.trim()).filter(Boolean))).slice(0, 30);
+
+  if (unique.length === 0) {
+    return { source: cfg.source, tokens };
+  }
+
+  const encoded = unique.map((m) => encodeURIComponent(m)).join(',');
+  const path = `/networks/solana/tokens/multi/${encoded}`;
+  const res = await fetchJsonCached<RawMultiTokensResponse>(cfg, path, 180);
+
+  for (const item of res.data.data || []) {
+    const attr = item.attributes || {};
+    const addr = attr.address || parseAddressFromRelId(item.id);
+    if (!addr) continue;
+
+    const topPoolRel = item.relationships?.top_pools?.data?.[0]?.id;
+    const topPoolAddress = topPoolRel ? parseAddressFromRelId(topPoolRel) : null;
+    const rawImg = attr.image_url;
+    const imageUrl =
+      rawImg && typeof rawImg === 'string' && rawImg.startsWith('http') && !rawImg.includes('missing.png')
+        ? rawImg
+        : null;
+
+    tokens.set(addr, {
+      symbol: attr.symbol || 'SPL',
+      name: attr.name || attr.symbol || 'Unknown Token',
+      imageUrl,
+      priceUsd: Number(attr.price_usd || 0) || 0,
+      totalReserveUsd: Number(attr.total_reserve_in_usd || 0) || 0,
+      volume24hUsd: Number(attr.volume_usd?.h24 || 0) || 0,
+      topPoolAddress,
+    });
+  }
+
+  return { source: res.source, tokens };
 }

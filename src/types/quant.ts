@@ -230,3 +230,62 @@ export interface JupiterQuoteSummary {
   routeLabels: string[];
   rawQuote: Record<string, unknown>;
 }
+
+export interface LaunchpadStats {
+  id: string;
+  name: string;
+  poolsSampled: number;
+  survivorsCount: number;
+  drainedCount: number;
+  survivalRatePct: number;
+  drainedRatePct: number;
+  medianLiquidityUsd: number;
+  avgVolume24hUsd: number;
+  topSurvivor: {
+    name: string;
+    symbol: string;
+    address: string;
+    reserveUsd: number;
+    gtUrl: string;
+    imageUrl: string | null;
+  } | null;
+}
+
+export interface LaunchpadLeaderboardResponse {
+  dataSource: 'coingecko-pro' | 'coingecko-demo' | 'coingecko-geckoterminal';
+  fetchedAt: string;
+  windowLabel: string;
+  outcomeRule: string;
+  launchpads: LaunchpadStats[];
+}
+
+export interface WalletHoldingXray {
+  mint: string;
+  symbol: string;
+  name: string;
+  imageUrl: string | null;
+  amountUi: number;
+  priceUsd: number;
+  valueUsd: number;
+  totalReserveUsd: number;
+  volume24hUsd: number;
+  status: 'HEALTHY' | 'AT_RISK' | 'GRAVEYARD';
+  topPoolAddress: string | null;
+  gtUrl: string | null;
+}
+
+export interface WalletXrayResponse {
+  dataSource: 'coingecko-pro' | 'coingecko-demo' | 'coingecko-geckoterminal';
+  fetchedAt: string;
+  address: string;
+  solBalance: number;
+  solValueUsd: number;
+  totalTokenValueUsd: number;
+  totalPortfolioUsd: number;
+  healthScore: number;
+  healthyCount: number;
+  atRiskCount: number;
+  graveyardCount: number;
+  graveyardExposurePct: number;
+  holdings: WalletHoldingXray[];
+}

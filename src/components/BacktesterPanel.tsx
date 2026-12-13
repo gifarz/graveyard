@@ -4,6 +4,7 @@ import {
   CaretDown,
   Check,
   Coins,
+  DownloadSimple,
   Funnel,
   Link as LinkIcon,
   Play,
@@ -135,6 +136,69 @@ export function BacktesterPanel({ onOpenSwap, onSimulateLp }: BacktesterPanelPro
     } catch {
       // ignore clipboard errors
     }
+  };
+
+  const triggerDownload = (content: string, filename: string, mime: string) => {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportCsv = () => {
+    if (!result) return;
+    const headers = [
+      'Pool',
+      'PoolAddress',
+      'DEX',
+      'Outcome',
+      'ExitReason',
+      'ReserveUSD',
+      'Volume24hUSD',
+      'GrossPnLPct',
+      'ExecCostPct',
+      'NetPnLPct',
+      'NetPnLUSD',
+      'MaxDrawdownPct',
+      'GTScore',
+      'Top10HoldersPct',
+      'MintAuthority',
+      'FreezeAuthority',
+    ];
+    const rows = result.trades.map((t) => [
+      `"${t.poolName.replace(/"/g, '""')}"`,
+      t.poolAddress,
+      `"${t.dex}"`,
+      t.outcome,
+      t.exitReason,
+      t.reserveUsd,
+      t.volume24hUsd,
+      t.grossPnlPct,
+      t.executionCostPct,
+      t.pnlPct,
+      t.pnlUsd,
+      t.maxDrawdownPct,
+      t.risk?.gtScore ?? '',
+      t.risk?.top10HolderPct ?? '',
+      t.risk?.mintAuthority ?? '',
+      t.risk?.freezeAuthority ?? '',
+    ]);
+    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    triggerDownload(csv, `graveyard-backtest-${config.cohort}.csv`, 'text/csv;charset=utf-8;');
+  };
+
+  const handleExportJson = () => {
+    if (!result) return;
+    triggerDownload(
+      JSON.stringify({ config, result }, null, 2),
+      `graveyard-backtest-${config.cohort}.json`,
+      'application/json;charset=utf-8;'
+    );
   };
 
   return (
@@ -542,7 +606,25 @@ export function BacktesterPanel({ onOpenSwap, onSimulateLp }: BacktesterPanelPro
                     Scanned {result.poolsScanned} cohort pools · Replayed {result.poolsQualified}
                   </span>
                 </div>
-                <CoinGeckoBadge />
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleExportCsv}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#000000] border border-[#272727] hover:border-white caption-5 font-mono text-white cursor-pointer"
+                  >
+                    <DownloadSimple size={12} />
+                    <span>CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportJson}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#000000] border border-[#272727] hover:border-white caption-5 font-mono text-white cursor-pointer"
+                  >
+                    <DownloadSimple size={12} />
+                    <span>JSON</span>
+                  </button>
+                  <CoinGeckoBadge />
+                </div>
               </div>
 
               <div className="overflow-x-auto">

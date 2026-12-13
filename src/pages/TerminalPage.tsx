@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ChartLineUp, Coins, Database, Wallet } from '@phosphor-icons/react';
+import { ChartLineUp, Coins, Database, Heartbeat, RocketLaunch, Wallet } from '@phosphor-icons/react';
 import { BacktesterPanel } from '../components/BacktesterPanel';
 import { JupiterSwapDrawer, type SwapTarget } from '../components/JupiterSwapDrawer';
+import { LaunchpadLeaderboardPanel } from '../components/LaunchpadLeaderboardPanel';
 import { LiveTickerStrip } from '../components/LiveTickerStrip';
 import { LpSimulatorPanel } from '../components/LpSimulatorPanel';
 import { WalletPickerModal } from '../components/WalletPickerModal';
+import { WalletXrayPanel } from '../components/WalletXrayPanel';
 import {
   connectWalletProvider,
   detectAllSolanaWallets,
@@ -14,9 +16,15 @@ import {
   type DetectedWallet,
 } from '../lib/solanaWallet';
 
+export type TerminalMode = 'backtest' | 'lp' | 'launchpads' | 'xray';
+
 export function TerminalPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const mode = searchParams.get('mode') === 'lp' ? 'lp' : 'backtest';
+  const modeParam = searchParams.get('mode');
+  const mode: TerminalMode =
+    modeParam === 'lp' || modeParam === 'launchpads' || modeParam === 'xray'
+      ? modeParam
+      : 'backtest';
   const poolParam = searchParams.get('pool');
 
   const [connectedWallet, setConnectedWallet] = useState<DetectedWallet | null>(null);
@@ -121,7 +129,7 @@ export function TerminalPage() {
     setWalletAddress(null);
   };
 
-  const setMode = (next: 'backtest' | 'lp', poolAddress?: string) => {
+  const setMode = (next: TerminalMode, poolAddress?: string) => {
     if (next === 'lp' && poolAddress) {
       setSearchParams({ mode: 'lp', pool: poolAddress });
     } else {
@@ -153,26 +161,46 @@ export function TerminalPage() {
 
           <div className="flex flex-wrap items-center gap-3">
             {/* Mode Switcher */}
-            <div className="inline-flex p-1 rounded-xl bg-[#181818] border border-[#272727]">
+            <div className="inline-flex flex-wrap p-1 rounded-xl bg-[#181818] border border-[#272727] gap-1">
               <button
                 type="button"
                 onClick={() => setMode('backtest')}
-                className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg button-sm cursor-pointer transition-colors duration-200 ${
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg button-sm cursor-pointer transition-colors duration-200 ${
                   mode === 'backtest' ? 'bg-white text-black' : 'text-[#9B9B9B] hover:text-white'
                 }`}
               >
                 <ChartLineUp size={15} />
-                <span>Strategy Backtester</span>
+                <span>Backtester</span>
               </button>
               <button
                 type="button"
                 onClick={() => setMode('lp')}
-                className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg button-sm cursor-pointer transition-colors duration-200 ${
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg button-sm cursor-pointer transition-colors duration-200 ${
                   mode === 'lp' ? 'bg-white text-black' : 'text-[#9B9B9B] hover:text-white'
                 }`}
               >
                 <Coins size={15} />
-                <span>LP Simulator</span>
+                <span>LP Sim</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('launchpads')}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg button-sm cursor-pointer transition-colors duration-200 ${
+                  mode === 'launchpads' ? 'bg-white text-black' : 'text-[#9B9B9B] hover:text-white'
+                }`}
+              >
+                <RocketLaunch size={15} />
+                <span>Launchpads</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('xray')}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg button-sm cursor-pointer transition-colors duration-200 ${
+                  mode === 'xray' ? 'bg-white text-black' : 'text-[#9B9B9B] hover:text-white'
+                }`}
+              >
+                <Heartbeat size={15} />
+                <span>Wallet X-Ray</span>
               </button>
             </div>
 
@@ -217,10 +245,21 @@ export function TerminalPage() {
               onOpenSwap={(t) => setSwapTarget(t)}
               onSimulateLp={(poolAddress) => setMode('lp', poolAddress)}
             />
-          ) : (
+          ) : mode === 'lp' ? (
             <LpSimulatorPanel
               onOpenSwap={(t) => setSwapTarget(t)}
               initialPoolAddress={poolParam}
+            />
+          ) : mode === 'launchpads' ? (
+            <LaunchpadLeaderboardPanel
+              onSimulateLp={(poolAddress) => setMode('lp', poolAddress)}
+            />
+          ) : (
+            <WalletXrayPanel
+              walletAddress={walletAddress}
+              onConnectWallet={handleConnectClick}
+              onOpenSwap={(t) => setSwapTarget(t)}
+              onSimulateLp={(poolAddress) => setMode('lp', poolAddress)}
             />
           )}
         </div>

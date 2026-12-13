@@ -1,0 +1,328 @@
+import { useEffect, useState } from 'react';
+import {
+  ArrowUpRight,
+  Coins,
+  Heartbeat,
+  MagnifyingGlass,
+  ShieldWarning,
+  Swap,
+  Wallet,
+} from '@phosphor-icons/react';
+import type { WalletXrayResponse } from '../types/quant';
+import { CoinGeckoBadge } from './CoinGeckoBadge';
+import type { SwapTarget } from './JupiterSwapDrawer';
+import { TokenAvatar } from './TokenAvatar';
+
+interface WalletXrayPanelProps {
+  walletAddress: string | null;
+  onConnectWallet: () => Promise<void>;
+  onOpenSwap: (target: SwapTarget) => void;
+  onSimulateLp: (poolAddress: string) => void;
+}
+
+const SAMPLE_TRADER_ADDRESS = 'GThUX1Atko4tqhN2NaiTazWSeFWMuiUiswQrunPiLaG';
+
+function formatUsd(n: number): string {
+  const abs = Math.abs(n);
+  if (abs >= 1_000_000) return `$${(n / 1_000_000).toFixed(2)}M`;
+  if (abs >= 1_000) return `$${(n / 1_000).toFixed(1)}K`;
+  return `$${n.toFixed(2)}`;
+}
+
+export function WalletXrayPanel({
+  walletAddress,
+  onConnectWallet,
+  onOpenSwap,
+  onSimulateLp,
+}: WalletXrayPanelProps) {
+  const [inputAddr, setInputAddr] = useState(walletAddress || SAMPLE_TRADER_ADDRESS);
+  const [data, setData] = useState<WalletXrayResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const scanAddress = async (addr: string) => {
+    const clean = addr.trim();
+    if (!clean) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/wallet-xray?address=${encodeURIComponent(clean)}`);
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Wallet X-Ray scan failed.');
+      setData(json as WalletXrayResponse);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to scan wallet.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (walletAddress) {
+      setInputAddr(walletAddress);
+      void scanAddress(walletAddress);
+    } else if (!data) {
+      void scanAddress(SAMPLE_TRADER_ADDRESS);
+    }
+  }, [walletAddress]);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void scanAddress(inputAddr);
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Scanner Input Bar */}
+      <div className="rounded-2xl bg-[#181818] border border-[#272727] p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <Heartbeat size={18} className="text-[#4ADE80]" />
+              <p className="caption-4 font-mono uppercase tracking-wider text-[#9B9B9B]">
+                Live SPL Portfolio Risk Scanner
+              </p>
+            </div>
+            <h2 className="heading-5 text-white mt-1">Wallet Graveyard X-Ray</h2>
+          </div>
+          <CoinGeckoBadge />
+        </div>
+
+        <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-3">
+          <input
+            type="text"
+            value={inputAddr}
+            onChange={(e) => setInputAddr(e.target.value)}
+            placeholder="Paste any Solana wallet address..."
+            aria-label="Solana wallet address"
+            className="flex-1 rounded-xl bg-[#000000] border border-[#272727] px-4 py-2.5 text-white font-mono body-5 placeholder:text-[#71717A]"
+          />
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="submit"
+              disabled={loading}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-black button-sm hover:bg-[#e5e5e5] cursor-pointer disabled:opacity-50"
+            >
+              <MagnifyingGlass size={15} weight="bold" />
+              <span>{loading ? 'Scanning...' : 'Scan Wallet'}</span>
+            </button>
+            {walletAddress ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setInputAddr(walletAddress);
+                  void scanAddress(walletAddress);
+                }}
+                className="inline-flex items-center gap-2 px-3 py-2.5 rounded-xl bg-[#000000] border border-[#313131] hover:border-white text-white button-sm cursor-pointer"
+              >
+                <Wallet size={15} className="text-[#4ADE80]" />
+                <span>My Wallet</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void onConnectWallet()}
+                className="inline-flex items-center gap-2 px-3 py-2.5 rounded-xl bg-[#000000] border border-[#313131] hover:border-white text-white button-sm cursor-pointer"
+              >
+                <Wallet size={15} />
+                <span>Connect</span>
+              </button>
+            )}
+          </div>
+        </form>
+      </div>
+
+      {error && (
+        <div className="rounded-2xl bg-[#181818] border border-[#EF4444] p-4 flex items-start gap-3">
+          <ShieldWarning size={20} className="text-[#EF4444] shrink-0 mt-0.5" />
+          <div>
+            <p className="body-4 text-white">Wallet scan error</p>
+            <p className="caption-2 text-[#9B9B9B] mt-0.5">{error}</p>
+          </div>
+        </div>
+      )}
+
+      {loading && !data ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            {[0, 1, 2, 3].map((k) => (
+              <div key={k} className="h-24 rounded-2xl bg-[#181818] border border-[#272727] animate-pulse" />
+            ))}
+          </div>
+          <div className="h-72 rounded-2xl bg-[#181818] border border-[#272727] animate-pulse" />
+        </div>
+      ) : data ? (
+        <>
+          {/* Health Score & Breakdown KPIs */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div className="rounded-2xl bg-[#181818] border border-[#272727] p-4">
+              <p className="caption-4 font-mono text-[#9B9B9B]">HEALTH SCORE</p>
+              <p
+                className={`heading-4 font-mono mt-1 ${
+                  data.healthScore >= 75
+                    ? 'text-[#4ADE80]'
+                    : data.healthScore >= 45
+                      ? 'text-amber-400'
+                      : 'text-[#EF4444]'
+                }`}
+              >
+                {data.healthScore} / 100
+              </p>
+              <p className="caption-5 font-mono text-[#9B9B9B] mt-1">
+                {data.graveyardExposurePct.toFixed(1)}% risky value
+              </p>
+            </div>
+
+            <div className="rounded-2xl bg-[#181818] border border-[#272727] p-4">
+              <p className="caption-4 font-mono text-[#9B9B9B]">PORTFOLIO VALUE</p>
+              <p className="heading-5 font-mono text-white mt-1">
+                {formatUsd(data.totalPortfolioUsd)}
+              </p>
+              <p className="caption-5 font-mono text-[#9B9B9B] mt-1">
+                {data.solBalance} SOL ({formatUsd(data.solValueUsd)})
+              </p>
+            </div>
+
+            <div className="rounded-2xl bg-[#181818] border border-[#272727] p-4">
+              <p className="caption-4 font-mono text-[#9B9B9B]">HEALTHY / AT RISK</p>
+              <p className="heading-5 font-mono text-[#4ADE80] mt-1">
+                {data.healthyCount} <span className="text-[#9B9B9B]">/</span>{' '}
+                <span className="text-amber-400">{data.atRiskCount}</span>
+              </p>
+              <p className="caption-5 font-mono text-[#9B9B9B] mt-1">
+                ≥$25K vs $3K–$25K liq
+              </p>
+            </div>
+
+            <div className="rounded-2xl bg-[#181818] border border-[#272727] p-4">
+              <p className="caption-4 font-mono text-[#9B9B9B]">GRAVEYARD BAGS</p>
+              <p className="heading-5 font-mono text-[#EF4444] mt-1">{data.graveyardCount}</p>
+              <p className="caption-5 font-mono text-[#9B9B9B] mt-1">
+                &lt;$3K pool liquidity
+              </p>
+            </div>
+          </div>
+
+          {/* Holdings Audit Table */}
+          <div className="rounded-2xl bg-[#181818] border border-[#272727] overflow-hidden">
+            <div className="p-4 border-b border-[#272727] flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="title-3 text-white">SPL Token Liquidity Audit</h3>
+                <span className="caption-5 font-mono text-[#9B9B9B]">
+                  Scanned top {data.holdings.length} non-zero SPL mints via Solana RPC + CoinGecko Multi-Token API
+                </span>
+              </div>
+              <CoinGeckoBadge compact />
+            </div>
+
+            {data.holdings.length === 0 ? (
+              <div className="p-8 text-center caption-2 text-[#9B9B9B]">
+                No non-zero SPL token holdings found for this address.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[#272727] caption-4 font-mono text-[#9B9B9B]">
+                      <th className="py-3 px-4">Token</th>
+                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4">Pool Liquidity</th>
+                      <th className="py-3 px-4 text-right">Balance</th>
+                      <th className="py-3 px-4 text-right">Value</th>
+                      <th className="py-3 px-4 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#272727] body-6">
+                    {data.holdings.map((h) => (
+                      <tr
+                        key={h.mint}
+                        className="hover:bg-[#1F1F1F] transition-colors duration-200"
+                      >
+                        <td className="py-3 px-4">
+                          <div className="flex items-center gap-2.5">
+                            <TokenAvatar src={h.imageUrl} symbol={h.symbol} size="md" />
+                            <div>
+                              {h.gtUrl ? (
+                                <a
+                                  href={h.gtUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="body-4 text-white hover:underline inline-flex items-center gap-1"
+                                >
+                                  <span>{h.symbol}</span>
+                                  <ArrowUpRight size={12} className="text-[#9B9B9B]" />
+                                </a>
+                              ) : (
+                                <span className="body-4 text-white">{h.symbol}</span>
+                              )}
+                              <p className="caption-5 font-mono text-[#9B9B9B] truncate max-w-[160px]">
+                                {h.name}
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3 px-4">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded caption-5 font-mono uppercase border border-[#272727] bg-[#000000] ${
+                              h.status === 'HEALTHY'
+                                ? 'text-[#4ADE80]'
+                                : h.status === 'AT_RISK'
+                                  ? 'text-amber-400'
+                                  : 'text-[#EF4444]'
+                            }`}
+                          >
+                            {h.status.replace('_', ' ')}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 font-mono caption-4 text-[#9B9B9B]">
+                          {formatUsd(h.totalReserveUsd)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono caption-4 text-white">
+                          {h.amountUi >= 1000
+                            ? h.amountUi.toLocaleString(undefined, { maximumFractionDigits: 1 })
+                            : h.amountUi.toLocaleString(undefined, { maximumFractionDigits: 4 })}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono body-5 text-white">
+                          {formatUsd(h.valueUsd)}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {h.topPoolAddress && h.status === 'HEALTHY' && (
+                              <button
+                                type="button"
+                                onClick={() => onSimulateLp(h.topPoolAddress!)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#000000] border border-[#313131] hover:border-white text-white caption-4 cursor-pointer"
+                              >
+                                <Coins size={13} className="text-[#4ADE80]" />
+                                <span>Sim LP</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenSwap({
+                                  symbol: h.symbol,
+                                  tokenMint: h.mint,
+                                  poolAddress: h.topPoolAddress || undefined,
+                                  imageUrl: h.imageUrl,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#272727] hover:bg-[#313131] text-white caption-4 cursor-pointer"
+                            >
+                              <Swap size={13} />
+                              <span>Swap</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+}

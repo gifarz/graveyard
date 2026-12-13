@@ -1,9 +1,18 @@
 import { Hono } from 'hono';
 import { handle } from 'hono/cloudflare-pages';
 import { cors } from 'hono/cors';
-import type { BacktestConfig, CohortId, HeroCohortResponse, LpSimConfig } from '../../src/types/quant';
+import type {
+  BacktestConfig,
+  CohortId,
+  HeroCohortResponse,
+  LpSimConfig,
+  WalletHoldingXray,
+  WalletXrayResponse,
+} from '../../src/types/quant';
 import {
   fetchLaunchCohort,
+  fetchLaunchpadLeaderboard,
+  fetchMultiTokensOnchain,
   fetchPoolOhlcv,
   fetchSolanaPoolDetail,
   fetchSolanaPools,
@@ -219,6 +228,192 @@ app.post('/backtest', async (c) => {
     return c.json(result);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Backtest execution failed';
+    return c.json({ error: message }, 500);
+  }
+});
+
+app.get('/launchpads', async (c) => {
+  try {
+    const result = await fetchLaunchpadLeaderboard(c.env || {});
+    return c.json(result);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to compute launchpad leaderboard';
+    return c.json({ error: message }, 502);
+  }
+});
+
+interface RpcTokenAccountItem {
+  account?: {
+    data?: {
+      parsed?: {
+        info?: {
+          mint?: string;
+          tokenAmount?: {
+            uiAmount?: number | null;
+            uiAmountString?: string;
+          };
+        };
+      };
+    };
+  };
+}
+
+async function callSolanaRpc<T>(rpcUrl: string, method: string, params: unknown[]): Promise<T> {
+  const res = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+  });
+  if (!res.ok) {
+    throw new Error(`Solana RPC HTTP ${res.status}`);
+  }
+  const json = (await res.json()) as { result?: T; error?: { message?: string } };
+  if (json.error) {
+    throw new Error(json.error.message || 'Solana RPC error');
+  }
+  return json.result as T;
+}
+
+app.get('/wallet-xray', async (c) => {
+  try {
+    const address = (c.req.query('address') || '').trim();
+    if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) {
+      return c.json({ error: 'Enter a valid Solana wallet address (base58, 32–44 chars).' }, 400);
+    }
+
+    const rpcUrl = (c.env?.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com').trim();
+
+    const [balRes, splRes, token22Res] = await Promise.allSettled([
+      callSolanaRpc<{ value?: number }>(rpcUrl, 'getBalance', [address]),
+      callSolanaRpc<{ value?: RpcTokenAccountItem[] }>(rpcUrl, 'getTokenAccountsByOwner', [
+        address,
+        { programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' },
+        { encoding: 'jsonParsed' },
+      ]),
+      callSolanaRpc<{ value?: RpcTokenAccountItem[] }>(rpcUrl, 'getTokenAccountsByOwner', [
+        address,
+        { programId: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb' },
+        { encoding: 'jsonParsed' },
+      ]),
+    ]);
+
+    if (
+      balRes.status === 'rejected' &&
+      splRes.status === 'rejected' &&
+      token22Res.status === 'rejected'
+    ) {
+      return c.json(
+        { error: 'Solana RPC is temporarily busy. Please retry in a few seconds.' },
+        502
+      );
+    }
+
+    const lamports = balRes.status === 'fulfilled' ? Number(balRes.value?.value || 0) : 0;
+    const solBalance = Math.round((lamports / 1_000_000_000) * 10000) / 10000;
+
+    const mintBalances = new Map<string, number>();
+    const collectAccounts = (items: RpcTokenAccountItem[] | undefined) => {
+      for (const item of items || []) {
+        const info = item.account?.data?.parsed?.info;
+        const mint = info?.mint;
+        const amt = Number(info?.tokenAmount?.uiAmount ?? info?.tokenAmount?.uiAmountString ?? 0);
+        if (mint && Number.isFinite(amt) && amt > 0) {
+          mintBalances.set(mint, (mintBalances.get(mint) || 0) + amt);
+        }
+      }
+    };
+
+    if (splRes.status === 'fulfilled') collectAccounts(splRes.value?.value);
+    if (token22Res.status === 'fulfilled') collectAccounts(token22Res.value?.value);
+
+    const splMints = Array.from(mintBalances.keys()).slice(0, 28);
+    const { source, tokens } = await fetchMultiTokensOnchain(c.env || {}, [SOL_MINT, ...splMints]);
+
+    const solMeta = tokens.get(SOL_MINT);
+    const solPriceUsd = solMeta?.priceUsd || 0;
+    const solValueUsd = Math.round(solBalance * solPriceUsd * 100) / 100;
+
+    const holdings: WalletHoldingXray[] = [];
+    let totalTokenValueUsd = 0;
+    let healthyCount = 0;
+    let atRiskCount = 0;
+    let graveyardCount = 0;
+    let riskyValueUsd = 0;
+
+    for (const mint of splMints) {
+      const amountUi = mintBalances.get(mint) || 0;
+      const meta = tokens.get(mint);
+      const priceUsd = meta?.priceUsd || 0;
+      const valueUsd = Math.round(amountUi * priceUsd * 100) / 100;
+      const totalReserveUsd = meta?.totalReserveUsd || 0;
+      const volume24hUsd = meta?.volume24hUsd || 0;
+      const topPoolAddress = meta?.topPoolAddress || null;
+
+      let status: WalletHoldingXray['status'] = 'GRAVEYARD';
+      if (totalReserveUsd >= 25000) {
+        status = 'HEALTHY';
+        healthyCount += 1;
+      } else if (totalReserveUsd >= 3000) {
+        status = 'AT_RISK';
+        atRiskCount += 1;
+        riskyValueUsd += valueUsd;
+      } else {
+        status = 'GRAVEYARD';
+        graveyardCount += 1;
+        riskyValueUsd += valueUsd;
+      }
+
+      totalTokenValueUsd += valueUsd;
+      holdings.push({
+        mint,
+        symbol: meta?.symbol || `${mint.slice(0, 4)}…`,
+        name: meta?.name || 'Unindexed SPL Token',
+        imageUrl: meta?.imageUrl || null,
+        amountUi,
+        priceUsd,
+        valueUsd,
+        totalReserveUsd,
+        volume24hUsd,
+        status,
+        topPoolAddress,
+        gtUrl: topPoolAddress ? `https://www.geckoterminal.com/solana/pools/${topPoolAddress}` : null,
+      });
+    }
+
+    holdings.sort((a, b) => b.valueUsd - a.valueUsd || b.totalReserveUsd - a.totalReserveUsd);
+
+    const totalPortfolioUsd = Math.round((solValueUsd + totalTokenValueUsd) * 100) / 100;
+    const graveyardExposurePct =
+      totalPortfolioUsd > 0
+        ? Math.round((riskyValueUsd / totalPortfolioUsd) * 1000) / 10
+        : 0;
+
+    const healthScore =
+      atRiskCount === 0 && graveyardCount === 0
+        ? 100
+        : Math.round(
+            Math.max(0, Math.min(100, 100 - graveyardCount * 9 - atRiskCount * 4 - graveyardExposurePct * 0.4))
+          );
+
+    const payload: WalletXrayResponse = {
+      dataSource: source,
+      fetchedAt: new Date().toISOString(),
+      address,
+      solBalance,
+      solValueUsd,
+      totalTokenValueUsd: Math.round(totalTokenValueUsd * 100) / 100,
+      totalPortfolioUsd,
+      healthScore,
+      healthyCount,
+      atRiskCount,
+      graveyardCount,
+      graveyardExposurePct,
+      holdings,
+    };
+
+    return c.json(payload);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Wallet X-Ray scan failed';
     return c.json({ error: message }, 500);
   }
 });
