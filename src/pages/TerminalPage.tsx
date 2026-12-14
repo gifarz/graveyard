@@ -6,6 +6,7 @@ import { JupiterSwapDrawer, type SwapTarget } from '../components/JupiterSwapDra
 import { LaunchpadLeaderboardPanel } from '../components/LaunchpadLeaderboardPanel';
 import { LiveTickerStrip } from '../components/LiveTickerStrip';
 import { LpSimulatorPanel } from '../components/LpSimulatorPanel';
+import { WalletAccountModal } from '../components/WalletAccountModal';
 import { WalletPickerModal } from '../components/WalletPickerModal';
 import { WalletXrayPanel } from '../components/WalletXrayPanel';
 import {
@@ -32,6 +33,7 @@ export function TerminalPage() {
   const [walletError, setWalletError] = useState<string | null>(null);
   const [connectingId, setConnectingId] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [availableWallets, setAvailableWallets] = useState<DetectedWallet[]>([]);
 
   const [swapTarget, setSwapTarget] = useState<SwapTarget | null>(null);
@@ -208,8 +210,8 @@ export function TerminalPage() {
             {walletAddress ? (
               <button
                 type="button"
-                title="Click to disconnect wallet"
-                onClick={() => void handleDisconnectWallet()}
+                title="View wallet balance and options"
+                onClick={() => setAccountModalOpen(true)}
                 className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-[#181818] border border-[#4ADE80]/50 text-white button-sm font-mono hover:bg-[#272727] cursor-pointer"
               >
                 <span className="w-2 h-2 rounded-full bg-[#4ADE80]" />
@@ -264,6 +266,18 @@ export function TerminalPage() {
           )}
         </div>
       </div>
+
+      {/* Connected Wallet Account Modal */}
+      {walletAddress && (
+        <WalletAccountModal
+          open={accountModalOpen}
+          walletName={connectedWallet?.name || 'Solana Wallet'}
+          walletAddress={walletAddress}
+          onClose={() => setAccountModalOpen(false)}
+          onDisconnect={handleDisconnectWallet}
+          onOpenXray={() => setMode('xray')}
+        />
+      )}
 
       {/* Wallet Picker Modal */}
       <WalletPickerModal

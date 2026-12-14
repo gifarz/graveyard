@@ -421,6 +421,34 @@ app.get('/wallet-xray', async (c) => {
       return c.json({ error: 'Enter a valid Solana wallet address (base58, 32–44 chars).' }, 400);
     }
 
+    // Primary discovery: Jupiter Ultra Balances API (returns SOL + all SPL & Token-2022 balances
+    // cleanly in ~200ms without Cloudflare IP RPC throttling)
+    try {
+      const jupRes = await fetch(
+        `https://lite-api.jup.ag/ultra/v1/balances/${encodeURIComponent(address)}`,
+        { headers: { Accept: 'application/json' } }
+      );
+      if (jupRes.ok) {
+        const jupData = (await jupRes.json()) as Record<
+          string,
+          { amount?: string; uiAmount?: number; slot?: number; isFrozen?: boolean }
+        >;
+        const solBalance = Math.round(Number(jupData.SOL?.uiAmount || 0) * 10000) / 10000;
+        const mintBalances = new Map<string, number>();
+        for (const [mint, info] of Object.entries(jupData)) {
+          if (mint === 'SOL') continue;
+          const amt = Number(info?.uiAmount || 0);
+          if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint) && Number.isFinite(amt) && amt > 0) {
+            mintBalances.set(mint, amt);
+          }
+        }
+        const payload = await enrichWalletXray(c.env || {}, address, solBalance, mintBalances);
+        return c.json(payload);
+      }
+    } catch {
+      // Fall through to Solana JSON-RPC fallback if Jupiter Ultra is temporarily unreachable
+    }
+
     const envRpc = (c.env?.SOLANA_RPC_URL || '').trim();
     const defaultMainnet = 'https://api.mainnet-beta.solana.com';
     const rpcUrls = Array.from(
@@ -459,7 +487,7 @@ app.get('/wallet-xray', async (c) => {
       token22Res.status === 'rejected'
     ) {
       return c.json(
-        { error: 'Solana RPC is temporarily busy. Please retry in a few seconds.' },
+        { error: 'Unable to fetch Solana wallet balances right now. Please retry in a moment.' },
         502
       );
     }

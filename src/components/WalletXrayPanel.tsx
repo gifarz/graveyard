@@ -25,107 +25,8 @@ const SAMPLE_PORTFOLIO_HOLDINGS = [
   { mint: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN', amountUi: 420 },
   { mint: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', amountUi: 18500000 },
   { mint: '4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R', amountUi: 85 },
-  // Dead / illiquid long-tail mint to demonstrate Graveyard detection on real mainnet data
   { mint: '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', amountUi: 120000 },
 ];
-
-const BROWSER_RPC_ENDPOINTS = [
-  'https://solana-rpc.publicnode.com',
-  'https://api.mainnet-beta.solana.com',
-];
-
-interface BrowserRpcTokenItem {
-  account?: {
-    data?: {
-      parsed?: {
-        info?: {
-          mint?: string;
-          tokenAmount?: {
-            uiAmount?: number | null;
-            uiAmountString?: string;
-          };
-        };
-      };
-    };
-  };
-}
-
-async function browserSolanaRpc<T>(method: string, params: unknown[]): Promise<T> {
-  let lastErr: Error = new Error('Solana RPC unreachable from browser');
-  for (const rpcUrl of BROWSER_RPC_ENDPOINTS) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 9000);
-    try {
-      const res = await fetch(rpcUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-        signal: controller.signal,
-      });
-      if (!res.ok) throw new Error(`RPC HTTP ${res.status}`);
-      const json = (await res.json()) as { result?: T; error?: { message?: string } };
-      if (json.error) throw new Error(json.error.message || 'Solana RPC error');
-      return json.result as T;
-    } catch (err) {
-      lastErr = err instanceof Error ? err : new Error(String(err));
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  throw lastErr;
-}
-
-async function fetchWalletHoldingsFromBrowser(address: string): Promise<{
-  solBalance: number;
-  holdings: Array<{ mint: string; amountUi: number }>;
-}> {
-  const [balRes, splRes, token22Res] = await Promise.allSettled([
-    browserSolanaRpc<{ value?: number }>('getBalance', [address]),
-    browserSolanaRpc<{ value?: BrowserRpcTokenItem[] }>('getTokenAccountsByOwner', [
-      address,
-      { programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' },
-      { encoding: 'jsonParsed' },
-    ]),
-    browserSolanaRpc<{ value?: BrowserRpcTokenItem[] }>('getTokenAccountsByOwner', [
-      address,
-      { programId: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb' },
-      { encoding: 'jsonParsed' },
-    ]),
-  ]);
-
-  if (
-    balRes.status === 'rejected' &&
-    splRes.status === 'rejected' &&
-    token22Res.status === 'rejected'
-  ) {
-    throw new Error(
-      'Unable to read token accounts for this address from public Solana RPC (address may hold thousands of spam accounts or RPC throttled).'
-    );
-  }
-
-  const lamports = balRes.status === 'fulfilled' ? Number(balRes.value?.value || 0) : 0;
-  const solBalance = Math.round((lamports / 1_000_000_000) * 10000) / 10000;
-
-  const map = new Map<string, number>();
-  const collect = (items: BrowserRpcTokenItem[] | undefined) => {
-    for (const item of items || []) {
-      const info = item.account?.data?.parsed?.info;
-      const mint = info?.mint;
-      const amt = Number(info?.tokenAmount?.uiAmount ?? info?.tokenAmount?.uiAmountString ?? 0);
-      if (mint && Number.isFinite(amt) && amt > 0) {
-        map.set(mint, (map.get(mint) || 0) + amt);
-      }
-    }
-  };
-  if (splRes.status === 'fulfilled') collect(splRes.value?.value);
-  if (token22Res.status === 'fulfilled') collect(token22Res.value?.value);
-
-  const holdings = Array.from(map.entries())
-    .slice(0, 28)
-    .map(([mint, amountUi]) => ({ mint, amountUi }));
-
-  return { solBalance, holdings };
-}
 
 function formatUsd(n: number): string {
   const abs = Math.abs(n);
@@ -177,20 +78,9 @@ export function WalletXrayPanel({
     setError(null);
     setIsSampleView(false);
     try {
-      // Read token accounts directly in the browser (avoids Cloudflare IP blocks on public Solana RPCs),
-      // then enrich every mint via CoinGecko Pro on our server.
-      const rpcData = await fetchWalletHoldingsFromBrowser(clean);
-      const res = await fetch('/api/wallet-xray', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          address: clean,
-          solBalance: rpcData.solBalance,
-          holdings: rpcData.holdings,
-        }),
-      });
+      const res = await fetch(`/api/wallet-xray?address=${encodeURIComponent(clean)}`);
       const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Wallet X-Ray enrichment failed.');
+      if (!res.ok) throw new Error(json.error || 'Wallet X-Ray scan failed.');
       setData(json as WalletXrayResponse);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to scan wallet.');
@@ -358,7 +248,7 @@ export function WalletXrayPanel({
               <div>
                 <h3 className="title-3 text-white">SPL Token Liquidity Audit</h3>
                 <span className="caption-5 font-mono text-[#9B9B9B]">
-                  Scanned {data.holdings.length} SPL mints via Solana RPC + CoinGecko Multi-Token API
+                  Scanned {data.holdings.length} SPL mints via Jupiter Ultra + CoinGecko Multi-Token API
                 </span>
               </div>
               <CoinGeckoBadge compact />
